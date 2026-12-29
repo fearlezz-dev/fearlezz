@@ -1212,6 +1212,22 @@ fn main() {
         ),
         ("which_kinds_push_is_kept", push::which_kinds_push_is_kept),
         (
+            "choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last",
+            push::choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last,
+        ),
+        (
+            "only_an_earlier_save_of_the_same_page_comes_too_late",
+            push::only_an_earlier_save_of_the_same_page_comes_too_late,
+        ),
+        (
+            "a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved",
+            push::a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved,
+        ),
+        (
+            "turns_older_than_a_day_go_with_the_persons_next_save",
+            push::turns_older_than_a_day_go_with_the_persons_next_save,
+        ),
+        (
             "the_service_worker_and_manifest_are_served_from_the_root",
             push::the_service_worker_and_manifest_are_served_from_the_root,
         ),

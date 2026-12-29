@@ -162,6 +162,14 @@ pub(crate) fn subscribe(cookie: &str, agent: &str, subscription: &Value) -> Answ
 fn listed(cookie: &str) -> Value {
     let answer = get("/api/v2/push", &[("Cookie", cookie)]);
     assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        (
+            answer.header("content-type"),
+            answer.header("cache-control")
+        ),
+        (Some("application/json"), Some("no-store")),
+        "after Back a page never shows what was kept before, or for who was signed in before"
+    );
     answer.json()
 }
 
@@ -491,6 +499,225 @@ pub(crate) fn which_kinds_push_is_kept() {
     let answer = say(&cookie, "/api/v2/push/preferences", &json!({"off": []}));
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(listed(&cookie)["off"], json!([]), "every kind pushes again");
+}
+
+/// The page sends the ticks that still wait as it is put away, beside the save it has out. The
+/// host may then end the earlier one last, with nobody left on the page to send the newer again.
+pub(crate) fn choices_sent_as_the_page_goes_outlast_an_earlier_save_that_ends_last() {
+    let cookie = person("push-leaver");
+    let mut browser = browser::Browser::start();
+    browser.sign_in(&world().worker.url, &cookie);
+    browser.open(&format!("{}/settings", world().worker.url));
+    browser.wait_for("!!document.querySelector(\"[data-kind='look'] input:not([disabled])\")");
+    // What the page saves goes no further, so this test says which of it the host ends last.
+    browser.eval(
+        "window.saves = []; const ask = window.fetch.bind(window); \
+         window.fetch = (path, init) => String(path).endsWith('/push/preferences') \
+           ? (window.saves.push(JSON.parse(init.body)), new Promise(() => {})) : ask(path, init); true",
+    );
+    browser.eval("document.querySelector(\"[data-kind='look'] label\").click()");
+    browser.wait_for("window.saves.length === 1");
+    browser.eval("document.querySelector(\"[data-kind='merge'] label\").click()");
+    browser.eval(
+        "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); \
+         document.dispatchEvent(new Event('visibilitychange'))",
+    );
+    browser.wait_for("window.saves.length === 2");
+    let saves = browser.eval("window.saves");
+    drop(browser);
+    assert_eq!(saves[0]["off"], json!(["look"]), "{saves:#}");
+    assert_eq!(saves[1]["off"], json!(["look", "merge"]), "{saves:#}");
+
+    for save in [&saves[1], &saves[0]] {
+        let answer = say(&cookie, "/api/v2/push/preferences", save);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(
+            answer.json(),
+            json!({"off": ["merge", "look"]}),
+            "it answers what is kept"
+        );
+    }
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["merge", "look"]),
+        "the newest choices stand"
+    );
+}
+
+/// Saves of other pages and browsers count as they come, and so does one that says no turn, as
+/// pages opened before there were turns send it.
+pub(crate) fn only_an_earlier_save_of_the_same_page_comes_too_late() {
+    let cookie = person("push-two-pages");
+    let (one, other) = ("1".repeat(32), "2".repeat(32));
+    let save = |cookie: &str, off: Value, turn: Option<(&str, u32)>| {
+        let mut body = json!({"off": off});
+        if let Some((page, n)) = turn {
+            body["turn"] = json!({"page": page, "n": n});
+        }
+        let answer = say(cookie, "/api/v2/push/preferences", &body);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(
+            answer.json()["off"],
+            listed(cookie)["off"],
+            "it answers what is kept"
+        );
+        answer.json()["off"].clone()
+    };
+    let look = json!(["look"]);
+    let merge = json!(["merge"]);
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 2))),
+        look,
+        "the first save counts"
+    );
+    assert_eq!(
+        save(&cookie, merge.clone(), Some((&other, 1))),
+        merge,
+        "another page's save is newer, whatever its number"
+    );
+    assert_eq!(
+        save(&cookie, json!([]), Some((&one, 1))),
+        merge,
+        "too late, also once another page saved since"
+    );
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 2))),
+        merge,
+        "a save that arrives twice counts once"
+    );
+    assert_eq!(
+        save(&cookie, look.clone(), Some((&one, 3))),
+        look,
+        "the next save of the same page counts"
+    );
+    assert_eq!(save(&cookie, merge.clone(), None), merge, "no turn");
+    let someone = person("push-same-page");
+    assert_eq!(
+        save(&someone, look.clone(), Some((&one, 1))),
+        look,
+        "turns are the person's own"
+    );
+
+    for turn in [
+        json!({"page": "a page", "n": 9}),
+        json!({"page": one, "n": -1}),
+        json!({"page": one}),
+    ] {
+        let answer = say(
+            &cookie,
+            "/api/v2/push/preferences",
+            &json!({"off": [], "turn": turn}),
+        );
+        assert_eq!(answer.status, 400, "{turn}: {}", answer.text());
+    }
+    assert_eq!(listed(&cookie)["off"], merge, "a refusal keeps what was");
+}
+
+/// A page loaded in the tab of one that is gone says so with its save, and a save of the one before
+/// that is still on its way then changes nothing, for that person alone.
+pub(crate) fn a_save_of_a_page_left_behind_comes_too_late_once_the_next_page_saved() {
+    let cookie = person("push-left-page");
+    let someone = person("push-left-page-too");
+    let [left, next, other] = ["7", "8", "9"].map(|digit| digit.repeat(32));
+    let send = |cookie: &str, off: &[&str], turn: Value| {
+        say(
+            cookie,
+            "/api/v2/push/preferences",
+            &json!({"off": off, "turn": turn}),
+        )
+    };
+    let save = |cookie: &str, off: &[&str], turn: Value| {
+        let answer = send(cookie, off, turn);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()["off"].clone()
+    };
+    save(&cookie, &["look"], json!({"page": left, "n": 1}));
+    assert_eq!(
+        save(
+            &cookie,
+            &["merge"],
+            json!({"page": next, "n": 1, "after": [left]})
+        ),
+        json!(["merge"]),
+        "the page that came after counts"
+    );
+    for n in [2, 3] {
+        assert_eq!(
+            save(&cookie, &["look"], json!({"page": left, "n": n})),
+            json!(["merge"]),
+            "a save of the page left behind comes too late"
+        );
+    }
+    assert_eq!(
+        save(&cookie, &["accept"], json!({"page": other, "n": 1})),
+        json!(["accept"]),
+        "a page in another tab counts as it comes"
+    );
+    assert_eq!(
+        save(&someone, &["look"], json!({"page": left, "n": 2})),
+        json!(["look"]),
+        "it ends the person's own pages only"
+    );
+    let many: Vec<String> = (0..17).map(|page| format!("{page:032x}")).collect();
+    for after in [json!([next]), json!(["a page"]), json!(many)] {
+        let answer = send(&cookie, &[], json!({"page": next, "n": 9, "after": after}));
+        assert_eq!(answer.status, 400, "{after}: {}", answer.text());
+    }
+    assert_eq!(
+        listed(&cookie)["off"],
+        json!(["accept"]),
+        "a refusal keeps what was"
+    );
+}
+
+/// A page's last turn is kept for a day after it came, then cleared by the person's next save, so
+/// pages long gone leave no rows behind.
+pub(crate) fn turns_older_than_a_day_go_with_the_persons_next_save() {
+    let cookie = person("push-old-pages");
+    let someone = person("push-old-page-too");
+    let [old, recent, new, theirs] = ["3", "4", "5", "6"].map(|digit| digit.repeat(32));
+    let save = |cookie: &str, page: &str, n: u32, off: Value| {
+        let body = json!({"off": off, "turn": {"page": page, "n": n}});
+        let answer = say(cookie, "/api/v2/push/preferences", &body);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()["off"].clone()
+    };
+    let kept = || -> Vec<Value> {
+        world()
+            .worker
+            .query(&format!(
+                "SELECT page FROM choice_turns \
+                 WHERE page IN ('{old}', '{recent}', '{new}', '{theirs}') ORDER BY page"
+            ))
+            .into_iter()
+            .map(|row| row["page"].clone())
+            .collect()
+    };
+    save(&cookie, &old, 2, json!(["look"]));
+    save(&cookie, &recent, 2, json!(["merge"]));
+    save(&someone, &theirs, 2, json!(["look"]));
+    for (page, hours) in [(&old, 25), (&theirs, 25), (&recent, 23)] {
+        world().worker.sql(&format!(
+            "UPDATE choice_turns SET at = at - {hours} * 3600000 WHERE page = '{page}'"
+        ));
+    }
+    assert_eq!(
+        json!(kept()),
+        json!([old, recent, theirs]),
+        "time alone clears nothing"
+    );
+
+    save(&cookie, &new, 1, json!(["accept"]));
+    assert_eq!(
+        json!(kept()),
+        json!([recent, new, theirs]),
+        "only the person's own, once a day old"
+    );
+    assert_eq!(
+        save(&cookie, &recent, 1, json!([])),
+        json!(["accept"]),
+        "an earlier save of a page within the day still comes too late"
+    );
 }
 
 pub(crate) fn the_service_worker_and_manifest_are_served_from_the_root() {
