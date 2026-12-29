@@ -412,6 +412,227 @@ fn a_finding_without_a_line_counts_when_the_change_touched_its_file() {
     assert!(out.stdout.contains("flag a.lock  CVE-1"), "{}", out.stdout);
 }
 
+/// A linter that ends with 1 and leaves one SARIF result of the rule `r` in a run that also holds
+/// `run`, read by a check with `findings`. The change adds line 5 to src/a.txt.
+fn sarif(findings: &str, result: &str, run: &str) -> Repo {
+    let report = format!(
+        r#"{{"runs":[{{{run}"results":[{{"ruleId":"r","message":{{"text":"bad"}},{result}}}]}}]}}"#
+    );
+    let config = format!(
+        "[check.lint]\nrun = '''cat report.txt; exit 1'''\nstage = \"working\"\nfindings = {findings}\n\n[lints.ruff]\nr = \"flag\"\n\n[lints.eslint]\nr = \"gate\"\n\n[lints.golangci]\nr = \"off\"\n"
+    );
+    let files = [
+        ("src/a.txt", OLD),
+        ("src/old.txt", "one\n"),
+        ("report.txt", &report),
+    ];
+    let repo = Repo::new(&config, &files);
+    // A base folder the report names is this checkout.
+    let root = repo.path("").to_string_lossy().into_owned();
+    if report.contains("ROOT") {
+        repo.write("report.txt", &report.replace("ROOT", &root));
+        repo.commit("the report");
+    }
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    repo
+}
+
+const SARIF: &str = r#"{ read = "sarif" }"#;
+
+/// A result that names no file is on no line, so nothing says it was there before the change. One
+/// that blocks counts wherever the change is, by the level the check and the lint tables give it.
+#[test]
+fn a_sarif_result_that_blocks_and_names_no_file_fails_the_check() {
+    let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
+    let gate = r#"{ read = "sarif", level = "gate" }"#;
+    let flag = r#"{ read = "sarif", level = "flag" }"#;
+    let raised = r#"{ read = "sarif", lints = ["eslint"] }"#;
+    let lowered = r#"{ read = "sarif", lints = ["ruff"] }"#;
+    let off = r#"{ read = "sarif", lints = ["golangci"] }"#;
+    let error = r#""level":"error""#;
+    let warning = r#""level":"warning""#;
+    let logical = r#""level":"error","locations":[{"logicalLocations":[{"name":"app"}]}]"#;
+    for (findings, result, blocks) in [
+        (SARIF, error, true),
+        (SARIF, r#""level":"error","locations":[]"#, true),
+        (SARIF, logical, true),
+        // Not a list, so it names no file either.
+        (SARIF, r#""level":"error","locations":"x""#, true),
+        (gate, warning, true),
+        (raised, warning, true),
+        (everywhere, error, true),
+        (SARIF, warning, false),
+        (SARIF, r#""level":"note""#, false),
+        (flag, error, false),
+        (lowered, error, false),
+        (everywhere, warning, false),
+    ] {
+        let out = sarif(findings, result, "").fz(&["run", "lint"]);
+        assert_eq!(out.ok, !blocks, "{findings} {result}\n{}", out.stdout);
+        let said = out.stdout.contains("gate (no file)  r  bad");
+        assert_eq!(said, blocks, "{findings} {result}\n{}", out.stdout);
+    }
+    // A rule that is off is not there, so nothing explains the exit.
+    let out = sarif(off, error, "").fz(&["run", "lint"]);
+    assert!(!out.stdout.contains("(no file)"), "{}", out.stdout);
+    assert!(out.stdout.contains("exit 1"), "{}", out.stdout);
+}
+
+/// The place of a result is its first location that names a file: itself, or by its index in the
+/// run's list of files, from the base folder it names.
+#[test]
+fn a_sarif_result_is_judged_at_the_first_file_it_names() {
+    let at = |file: &str, line: u32| {
+        format!(
+            r#"{{"physicalLocation":{{"artifactLocation":{{{file}}},"region":{{"startLine":{line}}}}}}}"#
+        )
+    };
+    let (changed, old) = (r#""uri":"src/a.txt""#, r#""uri":"src/old.txt""#);
+    let (gone, outside) = (
+        r#""uri":"src/gone.txt""#,
+        r#""uri":"file:///elsewhere/x.h""#,
+    );
+    let logical = r#"{"logicalLocations":[{"name":"app"}]}"#.to_string();
+    let files = r#""originalUriBaseIds":{"SRC":{"uri":"file://ROOT/src/"},"HOME":{"uri":"file:///elsewhere/"}},"artifacts":[{"location":{"uri":"src/a.txt"}},{"location":{"uri":"src/old.txt"}},{"location":{"uri":"a.txt","uriBaseId":"SRC"}},{"location":{"uri":"src/gone.txt"}},{"description":{"text":"no location"}}],"#;
+    let index = |n: i32| format!(r#""index":{n}"#);
+    let home = r#""uri":"","uriBaseId":"HOME""#;
+    let line = Some("src/a.txt:5");
+    let none = Some("(no file)");
+    for (locations, blocks) in [
+        (vec![at(&index(0), 5)], line),
+        (vec![at(&index(0), 1)], None),
+        (vec![at(&index(1), 1)], None),
+        (vec![at(&index(2), 5)], line),
+        (vec![at(&index(2), 1)], None),
+        // With a base folder of its own and no name, its index still names the file.
+        (
+            vec![at(&format!(r#""uriBaseId":"SRC",{}"#, index(0)), 5)],
+            line,
+        ),
+        // Its own name goes before its index, as a tool that always writes 0 needs.
+        (vec![at(&format!("{old},{}", index(0)), 5)], None),
+        (vec![at(&format!("{changed},{}", index(1)), 5)], line),
+        (vec![at(&format!(r#""uri":"",{}"#, index(0)), 5)], line),
+        // A later location counts with its own line, and only after one that names no file.
+        (vec![logical.clone(), at(changed, 5)], line),
+        (vec![logical.clone(), at(changed, 1)], None),
+        (vec![logical.clone(), at(&index(2), 5)], line),
+        (vec![at(&index(4), 1), at(changed, 5)], line),
+        (vec![at(old, 1), at(changed, 5)], None),
+        (vec![at(outside, 5), at(changed, 5)], None),
+        // A file that is not there is no place to judge.
+        (vec![at(&index(3), 1), at(changed, 5)], line),
+        (vec![logical.clone(), at(gone, 1), at(changed, 1)], None),
+        (vec![logical.clone(), at(gone, 1)], none),
+        // A base folder outside the checkout alone is no file.
+        (vec![at(home, 5)], none),
+        (vec![at(home, 5), at(changed, 5)], line),
+        (vec![at(home, 5), at(changed, 1)], None),
+        // An index that says nothing.
+        (vec![at(&index(-1), 5)], none),
+        (vec![at(&index(4), 5)], none),
+        (vec![at(&index(9), 5)], none),
+        (vec![at(r#""index":"0""#, 5)], none),
+    ] {
+        let result = |level: &str| {
+            let locations = locations.join(",");
+            format!(r#""level":"{level}","locations":[{locations}]"#)
+        };
+        let out = sarif(SARIF, &result("error"), files).fz(&["run", "lint"]);
+        assert_eq!(out.ok, blocks.is_none(), "{locations:?}\n{}", out.stdout);
+        let said = blocks.is_none_or(|b| out.stdout.contains(&format!("gate {b}  r  bad")));
+        assert!(said, "{locations:?}\n{}", out.stdout);
+        // A warning never blocks, whatever it names.
+        for on in ["changed", "everywhere"] {
+            let findings = format!(r#"{{ read = "sarif", on = "{on}" }}"#);
+            let out = sarif(&findings, &result("warning"), files).fz(&["run", "lint"]);
+            assert!(out.ok, "{on} {locations:?}\n{}", out.stdout);
+        }
+    }
+    // The first location's own name that is no file here still blocks, as for any other tool, and
+    // no later location or index stands in for it.
+    let folder = r#""uriBaseId":"SRC""#.to_string();
+    for (first, name) in [
+        (gone.to_string(), "src/gone.txt"),
+        (format!("{gone},{}", index(0)), "src/gone.txt"),
+        (folder, "src"),
+    ] {
+        let result = format!(
+            r#""level":"warning","locations":[{},{}]"#,
+            at(&first, 1),
+            at(changed, 1)
+        );
+        let out = sarif(SARIF, &result, files).fz(&["run", "lint"]);
+        assert!(!out.ok, "{first}\n{}", out.stdout);
+        let said = format!("findings name {name}, which are not files");
+        assert!(out.stdout.contains(&said), "{first}\n{}", out.stdout);
+    }
+    // Only SARIF may leave the file out; what a jsonl finding means is for its author to say.
+    let jsonl = r#"{"file":"","line":0,"level":"gate","message":"bad"}"#;
+    let out = printing("jsonl", jsonl).fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// An older Fearlezz counted a result without a file among those on other lines, and kept only how
+/// many there were: a pass of SARIF that left any out runs once more, and no other does.
+#[test]
+fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
+    let at = |line: u32| {
+        format!(
+            r#""locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":"src/a.txt"}},"region":{{"startLine":{line}}}}}}}]"#
+        )
+    };
+    let before = |repo: &Repo, elsewhere: Option<usize>| {
+        edit_stored(repo, |result| {
+            assert_eq!(result["readers"], 6);
+            result["readers"] = 5.into();
+            result["outcome"] = "passed".into();
+            if let Some(n) = elsewhere {
+                result["findings"] = serde_json::json!([]);
+                result["findings_elsewhere"] = n.into();
+            }
+            result.as_object_mut().unwrap().remove("why");
+        });
+    };
+
+    let repo = sarif(SARIF, r#""level":"error""#, "");
+    repo.fz(&["run", "lint"]);
+    before(&repo, Some(1));
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("gate (no file)"), "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // An old finding on a line looks the same in what was kept. It passes again, once.
+    let repo = sarif(SARIF, &format!(r#""level":"error",{}"#, at(1)), "");
+    assert!(repo.fz(&["run", "lint"]).ok);
+    before(&repo, None);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    // One that left nothing out hides nothing, nor does another format.
+    let shown = sarif(SARIF, &format!(r#""level":"warning",{}"#, at(5)), "");
+    let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
+    let all = sarif(everywhere, r#""level":"warning""#, "");
+    let jsonl = printing(
+        "jsonl",
+        r#"{"file":"src/a.txt","line":1,"level":"gate","message":"old"}"#,
+    );
+    for repo in [shown, all, jsonl] {
+        assert!(repo.fz(&["run", "lint"]).ok);
+        before(&repo, None);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    }
+}
+
 #[test]
 fn a_finding_of_a_check_run_in_a_folder_names_the_file_there() {
     // The tool runs in sub/ and names `a.txt`; the root has an a.txt of its own, untouched.
@@ -975,7 +1196,7 @@ fn a_stored_pass_of_cargo_before_an_exit_needs_the_newer_reader() {
         edit_stored(&repo, |result| {
             assert_eq!(result["exit_code"], 101, "{run}");
             assert_eq!(result["joined_judged"], true, "{run}");
-            assert_eq!(result["readers"], 5, "{run}");
+            assert_eq!(result["readers"], 6, "{run}");
             result["outcome"] = "passed".into();
             result["readers"] = readers.into();
             result.as_object_mut().unwrap().remove("why");

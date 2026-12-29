@@ -673,7 +673,8 @@ impl Kept {
     /// failed, so of a check that joins commands or records and ended badly only a pass that says
     /// so stands ([`proof::exit_judged`]). Nor when an old lint hid a build script of cargo's that
     /// failed, or a joined command before an `|| exit 1`, which the readers tell for a check that
-    /// ended badly.
+    /// ended badly. Nor that a SARIF result it left out named no file, which they tell for a check
+    /// of SARIF that left out any, however it ended.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)
@@ -685,7 +686,8 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        let tests = pass.readers.unwrap_or(0) >= check.needs_reader(pass.exit_code);
+        let tests = pass.readers.unwrap_or(0)
+            >= check.needs_reader(pass.exit_code, pass.findings_elsewhere);
         let reported = pass.report_left == Some(true) || !check.always_reports();
         proof::exit_judged(check, pass)
             && reported

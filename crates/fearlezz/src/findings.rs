@@ -182,7 +182,12 @@ impl Reader {
         if !text.trim_start().starts_with('{') && self.wrote_no_file(run, steps) {
             return (Vec::new(), Vec::new());
         }
-        let (mut found, errors) = (format.parse)(&text, format.levels, in_tests);
+        let (mut found, errors) = if self == Reader::Sarif {
+            let there = |file: &str| !matches!(run.place(file), Place::Lost(_));
+            sarif_placed(&text, format.levels, &there)
+        } else {
+            (format.parse)(&text, format.levels, in_tests)
+        };
         // One that alone failed the build is told by the build that says nothing of why.
         if self == Reader::Cargo && !found.iter().any(|f| f.message == UNSAID) {
             let log = std::fs::read(run.out.join(crate::read::LOG)).unwrap_or_default();
@@ -936,14 +941,62 @@ fn sarif_file(run: &Value, location: &Value) -> String {
     format!("/{}", parts.join("/"))
 }
 
-/// SARIF 2.1: each run's results at their first location. A result without a level is a
-/// warning, as the standard says, and a run without results (or null, as Go writes an empty
-/// list) found none.
+/// The file a result of `run` is about, with the location that names it, or no file with its first
+/// location. A location names a file itself or by its index in the run's list of files, and many a
+/// result names only a function or module before a file. What the first location says itself always
+/// decides, there or not; any other name counts only where a file is `there`.
 #[expect(
     clippy::indexing_slicing,
     reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
 )]
+fn sarif_place<'v>(
+    run: &'v Value,
+    result: &'v Value,
+    there: &dyn Fn(&str) -> bool,
+) -> (String, &'v Value) {
+    let own = |location: &Value| {
+        let named = location["uri"].as_str().is_some_and(|uri| !uri.is_empty());
+        named.then(|| sarif_file(run, location))
+    };
+    let listed = |location: &Value| {
+        let index = usize::try_from(location["index"].as_u64()?).ok()?;
+        own(&run["artifacts"][index]["location"]).filter(|file| there(file))
+    };
+    let first = &result["locations"][0]["physicalLocation"];
+    let at = &first["artifactLocation"];
+    if let Some(file) = own(at).or_else(|| listed(at)) {
+        return (file, first);
+    }
+    // A base folder in the checkout and no file in it, which blocks as any path that is no file.
+    let folder = sarif_file(run, at);
+    if !folder.is_empty() && !there(&folder) {
+        return (folder, first);
+    }
+    let locations = result["locations"].as_array().into_iter().flatten();
+    locations
+        .map(|location| &location["physicalLocation"])
+        .find_map(|place| {
+            let at = &place["artifactLocation"];
+            let file = own(at).filter(|file| there(file)).or_else(|| listed(at))?;
+            Some((file, place))
+        })
+        .unwrap_or((String::new(), first))
+}
+
+/// SARIF 2.1, each result where [`sarif_place`] finds it, taking every file a report names for one
+/// that is there.
 fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
+    sarif_placed(text, levels, &|_| true)
+}
+
+/// SARIF 2.1: each run's results at the first file they name that is `there`. A result without a
+/// level is a warning, as the standard says, and a run without results (or null, as Go writes an
+/// empty list) found none.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
+)]
+fn sarif_placed(text: &str, levels: Levels, there: &dyn Fn(&str) -> bool) -> Read {
     let doc = match document("SARIF", text) {
         Ok(Some(json)) => json,
         Ok(None) => return (Vec::new(), Vec::new()),
@@ -962,14 +1015,14 @@ fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
             if !r["message"].is_object() {
                 errors.push("SARIF: a result has no message".into());
             }
-            let place = &r["locations"][0]["physicalLocation"];
+            let (file, place) = sarif_place(run, r, there);
             found.push(Finding {
                 end_line: line_of(&place["region"]["endLine"]),
                 fix: r["fixes"][0]["description"]["text"]
                     .as_str()
                     .map(String::from),
                 ..Finding::new(
-                    sarif_file(run, &place["artifactLocation"]),
+                    file,
                     line_of(&place["region"]["startLine"]).unwrap_or(0),
                     level,
                     r["ruleId"].as_str().unwrap_or(""),

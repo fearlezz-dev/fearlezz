@@ -1236,7 +1236,7 @@ fn a_pass_of_the_base_that_may_hide_a_failed_build_script_runs_once_more() {
         assert_eq!(planned(&repo), ["linux", "mac"], "{run}");
         edit_base(&repo, |p| {
             assert_eq!(ui(p)["outcome"], "passed", "{run}");
-            assert_eq!(ui(p)["readers"], 5, "{run}");
+            assert_eq!(ui(p)["readers"], 6, "{run}");
             ui(p)["readers"] = 3.into();
         });
         assert_eq!(planned(&repo).contains(&"mac/ui".into()), again, "{run}");
@@ -1272,11 +1272,71 @@ fn a_pass_of_the_base_of_cargo_before_an_exit_needs_the_newer_reader() {
             assert_eq!(ui(p)["outcome"], "passed", "{run}");
             assert_eq!(ui(p)["exit_code"], 101, "{run}");
             assert_eq!(ui(p)["joined_judged"] == true, judged, "{run}");
-            assert_eq!(ui(p)["readers"], 5, "{run}");
+            assert_eq!(ui(p)["readers"], 6, "{run}");
             ui(p)["readers"] = readers.into();
         });
         let again = planned(&repo).contains(&"mac/ui".into());
         assert_eq!(again, !stands, "{run} {readers}");
+    }
+}
+
+/// An older Fearlezz counted a SARIF result without a file among those on other lines: only a pass
+/// of SARIF that left any out runs once more, whether a pull request, an edit of one or a push would
+/// keep it. One that also needs an older reader for something else still does.
+#[test]
+fn a_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
+    let old = r#"{"file":"ui/app.rs","line":1,"level":"gate","message":"old"}"#;
+    let jsonl = format!("run = '''echo '{old}' > $FEARLEZZ_OUT/findings.jsonl'''");
+    let sarif =
+        |results: &str| format!("run = '''echo '{{\"runs\":[{{\"results\":[{results}]}}]}}''''");
+    let result = r#"{"level":"error","message":{"text":"old"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"ui/app.rs"},"region":{"startLine":1}}}]}"#;
+    let tested = "run = \"echo '<testsuite><testcase/></testsuite>' > $FEARLEZZ_OUT/junit.xml; echo '{}'\"\ntests = \"junit\""
+        .replace("{}", r#"{\"runs\":[{\"results\":[]}]}"#);
+    for (run, read, readers, again) in [
+        (sarif(result), "sarif", 5, true),
+        (sarif(result), "sarif", 6, false),
+        (sarif(""), "sarif", 5, false),
+        (sarif(""), "sarif", 0, false),
+        (jsonl, "jsonl", 5, false),
+        // Its test report asks for no less because its findings ask for nothing.
+        (tested.clone(), "sarif", 2, true),
+        (tested, "sarif", 3, false),
+    ] {
+        let config = CONFIG.replace(
+            "run = \"echo run >> .runs/ui\"",
+            &format!("{run}\nfindings = \"{read}\""),
+        );
+        assert_ne!(config, CONFIG);
+        let change = || {
+            let repo = repo_with(&config);
+            repo.branch("feat/x");
+            repo.write("src/lib.rs", "fn b() {}\n");
+            repo.commit("change");
+            repo
+        };
+        let before = |p: &mut Value| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            assert_eq!(ui(p)["readers"], 6, "{run}");
+            ui(p)["readers"] = readers.into();
+        };
+        let runs = |planned: Vec<String>| planned.contains(&"mac/ui".into());
+        let repo = change();
+        base_proof(&repo);
+        assert!(!runs(planned(&repo)), "{run}");
+        edit_base(&repo, before);
+        assert_eq!(runs(planned(&repo)), again, "{run} {readers}");
+
+        let repo = pushed_with(&config);
+        assert!(!runs(planned_push(&repo)), "{run}");
+        edit_base(&repo, before);
+        assert_eq!(runs(planned_push(&repo)), again, "{run} {readers}");
+
+        let repo = change();
+        Edit::new(&repo, "feat: x", OWN).proved();
+        let edit = Edit::new(&repo, "feat: x, said better", OWN);
+        assert!(edit.plan().is_empty(), "{run}: {:?}", edit.plan());
+        edit_same(&repo, before);
+        assert_eq!(!edit.plan().is_empty(), again, "{run} {readers}");
     }
 }
 
