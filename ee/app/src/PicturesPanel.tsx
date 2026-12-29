@@ -1781,12 +1781,11 @@ function ReviewBar(props: {
     setEarly(false);
     setError("");
     props.onMenu(false);
-    const named = title(props.shown.parts);
     // Shown as one step, however many pictures it is on.
     const answer = looksRight(props.state, props.run, list, by());
     props.onSaid(list, answer.then((refused) => !refused.length));
     const refused = await answer;
-    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]!.error}` : `Looks right on ${named}: ${refused[0]!.error}`);
+    if (refused.length) setError(list.length > 1 ? `Looks right on ${refused.length} of ${list.length}: ${refused[0]!.error}` : `Looks right on ${title(refused[0]!.shown.parts)}: ${refused[0]!.error}`);
   };
   // A press outside the choice closes it.
   onMount(() => {
@@ -1852,9 +1851,15 @@ function ReviewBar(props: {
   };
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
-  let began: { undoing: Undoing; pressed: boolean } | undefined;
+  let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: { shown: Shown; stood: string }[] } | undefined;
+  /** What people said of a picture so far. */
+  const stood = (q: Shown) => {
+    const v = verdictOf(props.state, props.run, q);
+    return JSON.stringify([v?.by, v?.at, notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }) => [note.id, note.words])]);
+  };
   onMount(() => {
-    const begin = () => (began = { undoing: props.undoing(), pressed: pressed() });
+    const begin = () =>
+      (began = { undoing: props.undoing(), pressed: pressed(), run: props.run.id, key: props.shown.key, reach: reach().map((q) => ({ shown: q, stood: stood(q) })) });
     document.addEventListener("pointerdown", begin, { capture: true });
     onCleanup(() => document.removeEventListener("pointerdown", begin, { capture: true }));
   });
@@ -1872,10 +1877,14 @@ function ReviewBar(props: {
   const press = (click: MouseEvent) => {
     const at = start(click);
     if (at?.pressed ?? pressed()) return void undo(at?.undoing);
-    if (!pressed()) return void send();
-    // The one shown looks right by now, so it is said of the others it reaches that still wait.
-    const rest = reach().filter((q) => standingOf(props.state, props.run, q) !== "looks_right");
-    if (rest.length) void send(rest);
+    if (!at) return void send();
+    // Looks right is of what the press began on: on another picture by now it says nothing, nor over a
+    // note on this one the person had not seen. What another person said something else of since is left out.
+    const since = at.reach.filter((q) => q.stood !== stood(q.shown)).map((q) => q.shown);
+    const noted = standing() === "needs_change" && since.some((q) => q.key === at.key);
+    if (at.key !== props.shown.key || at.run !== props.run.id || noted) return;
+    const list = at.reach.map((q) => q.shown).filter((q) => !since.includes(q));
+    if (list.length) void send(list);
   };
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
