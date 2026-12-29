@@ -1,7 +1,7 @@
 //! What was asked of a piece of work: where each part stands by what the checks showed, and the
 //! block a pull request's description carries it in.
 
-use fearlezz_proof::asked::{Asked, Link, MAX_PARTS, Part, Seen, Standing};
+use fearlezz_proof::asked::{Asked, Link, MAX_PARTS, MAX_PICTURES, Part, Seen, Shown, Standing};
 use fearlezz_proof::look::{Change, Item, Look};
 use fearlezz_proof::review::{Picture, Standing as PictureStanding};
 use fearlezz_proof::{Case, Check, Ran, Red, Verdict};
@@ -83,6 +83,9 @@ fn stands(
         checks: &checks,
         looks: &looks,
         pictures,
+        pending: &[],
+        lost: &[],
+        going: false,
     };
     let stands = seen.part(&part(links)).unwrap();
     let why = stands.links.into_iter().map(|l| l.why).collect();
@@ -284,6 +287,9 @@ fn a_dropped_part_stands_nowhere() {
         checks: &[],
         looks: &[],
         pictures: &[],
+        pending: &[],
+        lost: &[],
+        going: false,
     };
     let dropped = Part {
         dropped: Some("too big".into()),
@@ -388,4 +394,196 @@ fn a_test_name_is_found_however_its_spaces_are_written() {
     tests.red = Some(red(Verdict::Red, &["list::shows  two"]));
     let found = stands(&[tests], &[], &[], &["page: shows  two"]);
     assert_eq!(found.0, Standing::Shown);
+}
+
+#[test]
+fn a_check_that_did_not_end_yet_is_not_called_missing() {
+    let ended = check("page");
+    let why = |going| {
+        let seen = Seen {
+            checks: &[&ended],
+            looks: &[],
+            pictures: &[],
+            pending: &[],
+            lost: &[],
+            going,
+        };
+        let stands = seen.part(&part(&["unit: saves"])).unwrap();
+        assert_eq!(stands.standing, Standing::Nothing);
+        stands.links[0].why.clone()
+    };
+    assert_eq!(why(true), "its check has not ended yet");
+    assert_eq!(why(false), "no such check ran");
+}
+
+#[test]
+fn a_check_a_ci_job_ended_without_proving_shows_nothing() {
+    let mut tests = check("page");
+    tests.red = Some(red(Verdict::Red, &["a"]));
+    let mut failed = tests.clone();
+    failed.outcome = Ran::Failed;
+    let shot = look("look", &[("home", Change::Changed)]);
+    let look_check = check("look");
+    let right = [picture("look", "home", PictureStanding::LooksRight)];
+    let stands = |checks: &[&Check], pictures: &[Picture], lost: &[&str], links: &[&str]| {
+        let seen = Seen {
+            checks,
+            looks: &[&shot],
+            pictures,
+            pending: &[],
+            lost,
+            going: false,
+        };
+        let stands = seen.part(&part(links)).unwrap();
+        (stands.standing, stands.links[0].why.clone())
+    };
+    let no_proof = (
+        Standing::Nothing,
+        "a CI job ended without its proof".to_owned(),
+    );
+    assert_eq!(stands(&[&tests], &[], &["page"], &["page: a"]), no_proof);
+    assert_eq!(
+        stands(&[&look_check], &right, &["look"], &["look: home"]),
+        no_proof
+    );
+    assert_eq!(stands(&[], &[], &["page"], &["page: a"]), no_proof);
+    // Another link does not show the part for it.
+    let both = [&tests, &look_check];
+    let links = ["page: a", "look: home"];
+    assert_eq!(stands(&both, &right, &["page"], &links), no_proof);
+    // What is lost of another check takes nothing away, and a failure or a picture that waits
+    // is said as it is.
+    let of = |checks: &[&Check], lost: &str, link: &str| stands(checks, &[], &[lost], &[link]);
+    assert_eq!(of(&[&tests], "other", "page: a").0, Standing::Shown);
+    let (standing, why) = of(&[&tests, &failed], "page", "page: a");
+    assert_eq!(
+        (standing, why.as_str()),
+        (Standing::Nothing, "its check failed")
+    );
+    assert_eq!(of(&[&look_check], "look", "look: home").0, Standing::Waits);
+}
+
+#[test]
+fn a_check_still_running_on_another_platform_shows_nothing_yet() {
+    let mut tests = check("page");
+    tests.red = Some(red(Verdict::Red, &["a"]));
+    let mut failed = tests.clone();
+    failed.outcome = Ran::Failed;
+    let shot = look("look", &[("home", Change::Changed)]);
+    let look_check = check("look");
+    let noted = [picture("look", "home", PictureStanding::LooksRight)];
+    let stands = |checks: &[&Check], pictures: &[Picture], pending: &[&str], link: &str| {
+        let seen = Seen {
+            checks,
+            looks: &[&shot],
+            pictures,
+            pending,
+            lost: &[],
+            going: true,
+        };
+        let stands = seen.part(&part(&[link])).unwrap();
+        (stands.standing, stands.links[0].why.clone())
+    };
+    let yet = (Standing::Nothing, "its check has not ended yet".to_owned());
+    assert_eq!(stands(&[&tests], &[], &["page"], "page: a"), yet);
+    assert_eq!(stands(&[&tests], &[], &["page"], "page"), yet);
+    assert_eq!(stands(&[&look_check], &noted, &["look"], "look: home"), yet);
+    // Another check's run takes nothing away, and what already speaks against it, or already
+    // waits for a person, does not wait for the rest.
+    let shown = stands(&[&tests], &[], &["other"], "page: a").0;
+    assert_eq!(shown, Standing::Shown);
+    let (standing, why) = stands(&[&tests, &failed], &[], &["page"], "page: a");
+    assert_eq!(
+        (standing, why.as_str()),
+        (Standing::Nothing, "its check failed")
+    );
+    let waits = stands(&[&look_check], &[], &["look"], "look: home").0;
+    assert_eq!(waits, Standing::Waits);
+    // A test only the other platform has is not called missing.
+    assert_eq!(stands(&[&tests], &[], &["page"], "page: other"), yet);
+    // What one link shows is not said while another's check may still speak against it.
+    let of = |pending: &[&str]| {
+        let seen = Seen {
+            checks: &[&tests, &look_check],
+            looks: &[],
+            pictures: &[],
+            pending,
+            lost: &[],
+            going: true,
+        };
+        seen.part(&part(&["page: a", "look"])).unwrap().standing
+    };
+    assert_eq!(of(&["look"]), Standing::Nothing);
+    assert_eq!(of(&[]), Standing::Shown);
+    // Nor while the other's check has no entry at all yet, which counts once CI ended.
+    let of = |going| {
+        let seen = Seen {
+            checks: &[&tests],
+            looks: &[],
+            pictures: &[],
+            pending: &[],
+            lost: &[],
+            going,
+        };
+        seen.part(&part(&["page: a", "look"])).unwrap().standing
+    };
+    assert_eq!(of(true), Standing::Nothing);
+    assert_eq!(of(false), Standing::Shown);
+}
+
+#[test]
+fn a_page_gets_every_part_with_where_it_stands_and_the_pictures_to_open() {
+    let checks = [check("look")];
+    let drawn = look(
+        "look",
+        &[
+            ("card/shared/light.png", Change::Same),
+            ("card/shared/dark.png", Change::Changed),
+            ("card/own/dark.png", Change::Changed),
+        ],
+    );
+    let seen = Seen {
+        checks: &[&checks[0]],
+        looks: &[&drawn],
+        pictures: &[],
+        pending: &[],
+        lost: &[],
+        going: false,
+    };
+    let shown = Shown::of(&asked(), "abc", &seen);
+    assert_eq!(shown.head, "abc");
+    assert_eq!(shown.purpose, asked().purpose);
+    let [open, dropped] = shown.parts.as_slice() else {
+        panic!("{shown:#?}")
+    };
+    assert_eq!(open.was, ["The bar is empty"]);
+    assert_eq!(open.stands.as_ref().unwrap().standing, Standing::Waits);
+    // The one to look at first, then the one that stayed the same; never one it does not name.
+    assert_eq!(
+        open.pictures,
+        ["look/card/shared/dark.png", "look/card/shared/light.png"]
+    );
+    assert_eq!(dropped.dropped.as_deref(), Some("it needs its own change"));
+    assert_eq!((&dropped.stands, dropped.pictures.len()), (&None, 0));
+}
+
+#[test]
+fn a_part_that_names_every_picture_sends_only_the_first_few() {
+    let names: Vec<String> = (0..200).map(|i| format!("{i}.png")).collect();
+    let items: Vec<(&str, Change)> = names.iter().map(|n| (n.as_str(), Change::New)).collect();
+    let drawn = look("look", &items);
+    let seen = Seen {
+        checks: &[&check("look")],
+        looks: &[&drawn, &drawn],
+        pictures: &[],
+        pending: &[],
+        lost: &[],
+        going: false,
+    };
+    let list = Asked {
+        purpose: "All".into(),
+        parts: vec![part(&["look: *", "look: 1.png"])],
+    };
+    let shown = Shown::of(&list, "abc", &seen);
+    assert_eq!(shown.parts[0].pictures.len(), MAX_PICTURES);
 }

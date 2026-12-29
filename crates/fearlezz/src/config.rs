@@ -31,6 +31,9 @@ pub(crate) struct Config {
     /// The branch a change is compared against. For the change's own config that is the one
     /// its base branch says, see [`Config::compare_with`]; `base_written` is what it says.
     pub base: String,
+    /// The commit the change left `base` at, once a run holds it: see
+    /// [`Config::hold_base`].
+    pub base_held: Option<String>,
     /// `base` as the config writes it, `main` when it does not.
     pub base_written: String,
     pub env: Env,
@@ -832,6 +835,26 @@ impl Config {
         self.base = base;
     }
 
+    /// Compares the change with `commit`, where it left its base branch, for the rest of this
+    /// command, whatever a command of the change does to the branches from here on.
+    pub(crate) fn hold_base(&mut self, commit: String) {
+        for check in &mut self.checks {
+            if let Some(Builtin::Commits(commits)) = &mut check.builtin {
+                commits.base_held = Some(commit.clone());
+            }
+        }
+        self.base_held = Some(commit);
+    }
+
+    /// The base commit of the work in `git`: the one held, else where it left the base branch
+    /// as git has it now.
+    pub(crate) fn base_commit(&self, git: &crate::git::Git) -> Result<String> {
+        match &self.base_held {
+            Some(commit) => Ok(commit.clone()),
+            None => git.base_commit(&self.base),
+        }
+    }
+
     /// The merged table: pieces merged in, `each` fanned out, what is off left out.
     pub(crate) fn table(&self) -> &toml::Table {
         &self.table
@@ -969,6 +992,7 @@ impl Config {
             scheduled: false,
             base_written: base.clone(),
             base,
+            base_held: None,
             env,
             host_off: raw.host.as_ref().is_some_and(|h| h.off),
             host: raw.host.and_then(|h| h.url),
@@ -1571,6 +1595,11 @@ fn globs<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Result<Globs> {
 }
 
 impl Check {
+    /// Whether it reads a report its test runner wrote, JUnit or coverage.
+    pub(crate) fn reads_test_reports(&self) -> bool {
+        matches!(self.tests, Some(crate::counts::Reader::Junit(_))) || self.coverage.is_some()
+    }
+
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz
     /// does itself.
     pub(crate) fn run(&self) -> String {

@@ -40,7 +40,7 @@ impl Worktree {
     /// The worktree `git` names, compared with `config`'s base branch, whose checks run in
     /// `env`.
     pub(crate) fn read_in(git: Git, config: &Config, env: &crate::config::Env) -> Result<Worktree> {
-        let base = git.base_commit(&config.base)?;
+        let base = config.base_commit(&git)?;
         Ok(Worktree {
             changed: git.changed(&base)?,
             lines: git.changed_lines(&base)?,
@@ -449,7 +449,7 @@ fn live_check(
         .and_then(|ran| store.get(ran.key, ran.result));
     // A pass an older Fearlezz kept may read otherwise now; the check runs once more.
     let no_longer =
-        |run: &crate::store::RunResult| run.outcome != Outcome::Passed || run.may_be_unread();
+        |run: &crate::store::RunResult| run.outcome != Outcome::Passed || run.may_be_unread(check);
     let outdated = stored.as_ref().is_some_and(no_longer);
     let passed = stored.filter(|_| !outdated);
     let compared = match &passed {
@@ -465,7 +465,7 @@ fn live_check(
     let state = match latest {
         None => CheckState::Never,
         Some(ran) if ran.key != inputs.key => CheckState::Stale(changed_parts(store, ran, &inputs)),
-        Some(_) if store.unstable(&inputs.key) => CheckState::Unstable,
+        Some(_) if store.unstable(check, &inputs.key) => CheckState::Unstable,
         Some(ran) if ran.outcome == Outcome::Failed => CheckState::Failed,
         Some(_) if outdated => CheckState::NeedsFresh,
         Some(ran) => {

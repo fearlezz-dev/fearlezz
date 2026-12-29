@@ -39,12 +39,12 @@ pub(crate) enum Reuse<'a> {
 }
 
 impl Reuse<'_> {
-    pub(crate) fn found(&self, store: &Store, key: &str) -> Option<RunResult> {
+    pub(crate) fn found(&self, store: &Store, check: &Check, key: &str) -> Option<RunResult> {
         match self {
             Reuse::Never => None,
-            Reuse::Pass { .. } if store.unstable(key) => None,
+            Reuse::Pass { .. } if store.unstable(check, key) => None,
             Reuse::Pass { at_final } => {
-                let results = store.for_key(key);
+                let results = store.for_key(check, key);
                 // A failure is never hidden by an earlier pass, but other work's pass may be
                 // newer than the one that counts.
                 results.last().filter(|r| r.outcome == Outcome::Passed)?;
@@ -53,7 +53,7 @@ impl Reuse<'_> {
                 })
             }
             Reuse::Ran => store
-                .for_key(key)
+                .for_key(check, key)
                 .into_iter()
                 .rev()
                 .find(|r| !r.proves_nothing()),
@@ -122,7 +122,7 @@ pub(crate) fn prove(
     mut site: Site<'_>,
     reuse: &Reuse<'_>,
 ) -> Result<(RunResult, bool)> {
-    if let Some(found) = reuse.found(store, &inputs.key) {
+    if let Some(found) = reuse.found(store, check, &inputs.key) {
         return Ok((found, true));
     }
     // The worktree's services (which its preview deploy shares) before a slot, always: a run
@@ -153,7 +153,7 @@ pub(crate) fn prove(
     // slot meanwhile.
     let _alone = if check.alone {
         match queue::alone(&site.wt.git.common, &check.id, &label, || {
-            reuse.found(store, &inputs.key)
+            reuse.found(store, check, &inputs.key)
         })? {
             Turn::Go(alone) => alone,
             Turn::Done(found) => return Ok((found, true)),
@@ -164,7 +164,7 @@ pub(crate) fn prove(
     let _slot = if check.light {
         None
     } else {
-        match queue::turn(&label, || reuse.found(store, &inputs.key))? {
+        match queue::turn(&label, || reuse.found(store, check, &inputs.key))? {
             Turn::Go(slot) => slot,
             Turn::Done(found) => return Ok((found, true)),
         }
@@ -365,7 +365,12 @@ pub(crate) fn run(
         crate::varies::Saved::of(&o.workflow, platform)
     });
     let mut report = if let Some(out) = out {
-        Report::ci(ctx, &wt, &targets, out, leg.as_ref())?
+        let workflow = out.workflow.clone();
+        let report = Report::ci(ctx, &wt, &targets, out, leg.as_ref())?;
+        // Runs commands of the change, so only now that the floor and the base's saved films are
+        // read and the run is open on the host the base commit trusts.
+        crate::ready_job(ctx, &workflow);
+        report
     } else {
         for note in ctx.base_notes() {
             println!("{note}");
@@ -475,7 +480,7 @@ impl Run<'_> {
         // stored, so it is not called unstable once the tool is there.
         // Reuse is asked first: finding the tools may start the project's shell.
         if (check.needs.screen.owned() || check.pictures.record.is_some())
-            && reuse.found(&ctx.store, &inputs.key).is_none()
+            && reuse.found(&ctx.store, check, &inputs.key).is_none()
             && let Some(u) = record::unavailable(&check.needs.screen)
         {
             return Ok(Came::Away(
@@ -571,7 +576,7 @@ impl Run<'_> {
                 } => {
                     reused += usize::from(*r);
                     proof.looks.extend(look.clone());
-                    if ctx.store.unstable(&result.key) {
+                    if ctx.store.unstable(check, &result.key) {
                         unstable.push(check.id.as_str());
                     }
                     match result.outcome {

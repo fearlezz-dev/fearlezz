@@ -6,6 +6,7 @@
 
 mod common;
 
+use common::github::FakeGitHub;
 use common::{Output, Repo};
 
 const CHECK: &str = "[check.tests]\nrun = \"test ! -e broken\"\nstage = \"working\"\n";
@@ -722,4 +723,158 @@ fn a_default_branch_origin_no_longer_has_is_not_looked_for_in_an_old_local_copy(
     let out = repo.fz(&["run", "--ci"]);
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(out.stdout.contains(" 1 changed files"), "{}", out.stdout);
+}
+
+// What a run of CI in one job reads before anything of the change runs
+
+/// A check with pictures, so a run on GitHub asks the project's shell for ffmpeg.
+const PICTURES: &str =
+    "\n[check.ui]\nrun = \"true\"\nstage = \"working\"\nfilms = \"films/*.webm\"\n";
+/// A shell whose script the change can edit without a word in its config.
+const SHELL: &str = "\n[env]\nshell = \"sh enter.sh\"\n";
+const HARMLESS: &str = "exec \"$@\"\n";
+/// Makes the change its own base branch, and notes that it ran.
+const MOVES_MAIN: &str = "echo ran >> .git/entered\ngit update-ref refs/heads/main feat/x\n";
+
+/// `run --ci` in the one job of `feat/x` on GitHub, without a pull request, whose identity
+/// tokens and API are `github`'s.
+fn ci_job(repo: &Repo, github: &FakeGitHub, extra: &[(&str, &str)]) -> Output {
+    let file = repo.path(".git/event.json");
+    let event = serde_json::json!({"repository": {"default_branch": "main"}});
+    std::fs::write(&file, event.to_string()).unwrap();
+    let ask = format!("{}/token", github.url);
+    let mut env = vec![
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+        ("GITHUB_EVENT_PATH", file.to_str().unwrap()),
+        ("GITHUB_REF", "refs/heads/feat/x"),
+        ("GITHUB_REPOSITORY", "owner/repo"),
+        ("GITHUB_RUN_ID", "42"),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("RUNNER_NAME", "runner"),
+        ("GITHUB_API_URL", &github.url),
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", &ask),
+        ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request"),
+    ];
+    env.extend_from_slice(extra);
+    repo.fz_env(&["run", "--ci"], &env)
+}
+
+/// The fake gives no token, so no host is ever called; the audience says which one was meant.
+#[test]
+fn a_shell_that_moves_the_base_branch_changes_neither_the_floor_nor_the_trusted_host() {
+    let host = |name: &str| format!("\n[host]\nurl = \"http://127.0.0.1:9/{name}\"\n");
+    let repo = Repo::with_skill(
+        &config("", &format!("{CHECK}{PICTURES}{SHELL}{}", host("trusted"))),
+        &[("a.txt", "a\n"), ("enter.sh", HARMLESS)],
+    );
+    repo.branch("feat/x");
+    repo.write("broken", "");
+    repo.write("enter.sh", &format!("{MOVES_MAIN}{HARMLESS}"));
+    repo.write(
+        "fearlezz.toml",
+        &config("", &format!("{GUTTED}{PICTURES}{SHELL}{}", host("own"))),
+    );
+    repo.commit("feat: a change");
+    let github = FakeGitHub::start();
+    let out = ci_job(&repo, &github, &[]);
+
+    assert!(repo.path(".git/entered").exists(), "the shell never ran");
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    for line in [
+        "weakens tests: it runs another command",
+        " 3 changed files",
+        "ffmpeg for the pictures",
+    ] {
+        assert!(out.stdout.contains(line), "{line}\n{}", out.stdout);
+    }
+    let asked: Vec<String> = github
+        .requests()
+        .into_iter()
+        .map(|r| r.path)
+        .filter(|path| path.starts_with("/token"))
+        .collect();
+    assert!(!asked.is_empty(), "{}", out.stdout);
+    for path in asked {
+        assert!(path.ends_with("trusted"), "{path}");
+    }
+}
+
+/// The checks compare with the base commit too, long after the shell first ran: the one that
+/// judges commits, and one that judges changed lines after a generator changed the worktree.
+#[test]
+fn every_check_is_compared_with_the_base_commit_from_before_the_shell_ran() {
+    let checks = r#"
+[check.gen]
+run = "echo new > gen/out.txt"
+stage = "working"
+generates = ["gen/**"]
+
+[check.lint]
+run = """printf '{"file":"a.txt","line":1,"level":"gate","rule":"r","message":"bad"}\n' > "$FEARLEZZ_OUT/findings.jsonl\""""
+stage = "working"
+findings = "jsonl"
+
+[commits]
+"#;
+    let repo = Repo::with_skill(
+        &config("", &format!("{checks}{PICTURES}{SHELL}")),
+        &[
+            ("a.txt", "a\n"),
+            ("gen/out.txt", "old\n"),
+            ("enter.sh", HARMLESS),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("a.txt", "b\n");
+    repo.write("enter.sh", &format!("{MOVES_MAIN}{HARMLESS}"));
+    repo.commit("a change");
+    let out = ci_job(&repo, &FakeGitHub::start(), &[]);
+
+    assert!(repo.path(".git/entered").exists(), "the shell never ran");
+    for line in ["failed gen", "failed lint", "failed commits"] {
+        assert!(out.stdout.contains(line), "{line}\n{}", out.stdout);
+    }
+}
+
+/// Stopping the services another checkout left idle runs the change's `down`.
+#[test]
+fn a_down_command_that_moves_the_base_branch_hides_nothing_the_change_weakens() {
+    let services = |down: &str| {
+        format!(
+            "\n[check.e2e]\nrun = \"true\"\nstage = \"working\"\nneeds = [\"services\"]\n\
+             \n[env]\nup = \"true\"\ndown = \"{down}\"\n"
+        )
+    };
+    let repo = Repo::with_skill(
+        &config("", &format!("{CHECK}{}", services("true"))),
+        &[("a.txt", "a\n")],
+    );
+    let other = repo.worktree("feat/idle");
+    std::fs::write(other.root.join("a.txt"), "b\n").unwrap();
+    let then = [("FEARLEZZ_NOW", "2026-11-10T10:00:00Z")];
+    other.fz_env(&["run", "--stage", "working", "--no-run"], &then);
+    let up = other.fz_env(&["run", "e2e"], &then);
+    assert!(up.ok, "{}\n{}", up.stdout, up.stderr);
+
+    repo.branch("feat/x");
+    repo.write("broken", "");
+    let down = services("git update-ref refs/heads/main feat/x");
+    repo.write("fearlezz.toml", &config("", &format!("{GUTTED}{down}")));
+    repo.commit("feat: a change");
+    let later = [("FEARLEZZ_NOW", "2026-11-10T11:00:00Z")];
+    let out = ci_job(&repo, &FakeGitHub::start(), &later);
+
+    assert!(
+        out.stderr.contains("stopped the idle services"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.ok, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("weakens tests: it runs another command"),
+        "{}",
+        out.stdout
+    );
 }
