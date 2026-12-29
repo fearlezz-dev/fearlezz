@@ -966,29 +966,37 @@ fn a_lower_level_is_named_also_when_every_check_it_judged_goes_with_its_folder()
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The check of a project that is removed is not held against another project's own check, which
-/// reads more tables than it did.
+/// The check of a project that is removed is not held against another project's check, one that
+/// was there or one that comes in the same change, which reads more tables than it did.
 #[test]
-fn a_removed_projects_check_is_not_compared_with_one_that_was_there() {
-    let repo = Repo::new(
-        "[check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
-         findings = { read = \"cargo\", lints = [\"clippy\", \"rustc\"] }\n\
-         [check.\"lint/ee\"]\nfindings = { read = \"cargo\", lints = [\"clippy\"] }\n\
-         [lints.clippy]\nunwrap_used = \"gate\"\n[lints.rustc]\nunused = \"flag\"\n",
-        &[
-            ("Cargo.toml", "[workspace]\n"),
-            ("ee/Cargo.toml", "[workspace]\n"),
-        ],
-    );
-    repo.branch("feat/x");
-    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+fn a_removed_projects_check_is_not_compared_with_another_projects() {
     let own = "[check.\"lint/ee\"]\nfindings = { read = \"cargo\", lints = [\"clippy\"] }\n";
-    repo.write("fearlezz.toml", &config.replace(own, ""));
-    std::fs::remove_file(repo.path("ee/Cargo.toml")).unwrap();
-    repo.commit("remove");
-    let out = repo.fz(&["run", "--ci"]);
-    assert!(out.stdout.contains("passed lint"), "{}", out.stdout);
-    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+    let config = |own: &str| {
+        format!(
+            "[check.lint]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
+             findings = {{ read = \"cargo\", lints = [\"clippy\", \"rustc\"] }}\n{own}\
+             [lints.clippy]\nunwrap_used = \"gate\"\n[lints.rustc]\nunused = \"flag\"\n"
+        )
+    };
+    for comes in [false, true] {
+        let repo = Repo::new(
+            &config(own),
+            &[
+                ("Cargo.toml", "[workspace]\n"),
+                ("ee/Cargo.toml", "[workspace]\n"),
+            ],
+        );
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &config(""));
+        std::fs::remove_file(repo.path("ee/Cargo.toml")).unwrap();
+        if comes {
+            repo.write("tools/Cargo.toml", "[workspace]\n");
+        }
+        repo.commit("remove");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("passed lint"), "{comes}: {out}");
+        assert!(!out.contains("weakens"), "{comes}: {out}");
+    }
 }
 
 #[test]

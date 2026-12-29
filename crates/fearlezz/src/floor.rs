@@ -285,7 +285,16 @@ fn check_weakenings(
                 .iter()
                 .filter(|c| head.copied_from(c) == base.copied_from(b))
                 .filter(|c| !base.checks.iter().any(|was| was.id == c.id));
-            found.extend(copies.flat_map(|c| tables(base, b, c)));
+            for copy in copies {
+                // The tables of a project beside it may differ for reasons of its own, but not
+                // what a table both read says.
+                let above = copy.command.dir.as_deref().is_none_or(|dir| {
+                    let folder = b.command.dir.as_deref().unwrap_or(".");
+                    Path::new(folder).starts_with(dir)
+                });
+                let judged = tables(base, b, copy).into_iter();
+                found.extend(judged.filter(|(part, _)| above || matches!(part, Part::Setting(_))));
+            }
             found.extend(lost_code((base, b), head, None, files));
             return found;
         }
