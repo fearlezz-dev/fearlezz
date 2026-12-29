@@ -688,7 +688,7 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
       const to = g.rest ? undefined : list.find((p) => p.key === g.key) ?? list[0];
       if (to) show(changeOf(to.key) ? "changes" : "rest", to.key);
       else show(g.pass, g.key);
-      setGave(undefined);
+      setGave((now) => (now === g ? undefined : now));
     }
     // The last looks right is only one's own to undo, on all it was said of: on one that is another
     // person's by now an older one of one's own may stand. Else Undo is of what the picture shows.
@@ -1860,7 +1860,8 @@ function ReviewBar(props: {
   });
   /** What stood as the press that ends in `click` began; a click by key has no count. */
   const start = (click: MouseEvent) => {
-    const at = click.detail > 0 ? began : undefined;
+    if (!(click.detail > 0)) return undefined;
+    const at = began;
     began = undefined;
     return at;
   };
@@ -1871,8 +1872,10 @@ function ReviewBar(props: {
   const press = (click: MouseEvent) => {
     const at = start(click);
     if (at?.pressed ?? pressed()) return void undo(at?.undoing);
-    // Looks right by now, there is nothing left to say.
-    if (!pressed()) void send();
+    if (!pressed()) return void send();
+    // The one shown looks right by now, so it is said of the others it reaches that still wait.
+    const rest = reach().filter((q) => standingOf(props.state, props.run, q) !== "looks_right");
+    if (rest.length) void send(rest);
   };
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
