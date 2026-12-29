@@ -378,6 +378,407 @@ fn a_project_folder_that_goes_takes_its_checks_with_it_but_a_moved_check_weakens
     );
 }
 
+/// What a change does to the projects of the shared check `build`, each a folder with `mark`.
+struct Projects {
+    was: &'static [(&'static str, &'static str)],
+    /// Folders and files that move, as git sees it.
+    moves: &'static [(&'static str, &'static str)],
+    removes: &'static [&'static str],
+    writes: &'static [(&'static str, &'static str)],
+}
+
+const EE: (&str, &str) = ("ee/mark", "ee\n");
+const EE_CODE: (&str, &str) = ("ee/main", "code of ee\n");
+const WEB: (&str, &str) = ("web/mark", "web\n");
+const RENAMED: Projects = Projects {
+    was: &[EE, EE_CODE],
+    moves: &[("ee", "app")],
+    removes: &[],
+    writes: &[],
+};
+const RENAMED_BESIDE: Projects = Projects {
+    was: &[EE, EE_CODE, WEB],
+    ..RENAMED
+};
+
+/// What a proof says is weaker once the projects changed so and the config has `tables` for
+/// `was`, then `now`, beside the shared check.
+fn weakened(
+    projects: &Projects,
+    (shared, was): (&str, &str),
+    (now_shared, now): (&str, &str),
+) -> Vec<String> {
+    let config = |shared: &str, own: &str| {
+        format!(
+            "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"mark\"\n{shared}\n{own}"
+        )
+    };
+    let mut files = vec![("README.md", "readme\n")];
+    files.extend(projects.was);
+    let repo = Repo::new(&config(shared, was), &files);
+    repo.branch("feat/x");
+    for (from, to) in projects.moves {
+        std::fs::create_dir_all(repo.path(to).parent().unwrap()).unwrap();
+        repo.git(&["mv", from, to]);
+    }
+    for path in projects.removes {
+        repo.git(&["rm", "-rq", path]);
+    }
+    for (path, text) in projects.writes {
+        repo.write(path, text);
+    }
+    repo.write("fearlezz.toml", &full(&config(now_shared, now)));
+    repo.commit("move");
+    let out = ci(&repo);
+    assert!(
+        out.stdout.contains("checks to run"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    let lines = out.lines().into_iter();
+    lines
+        .filter(|l| l.starts_with("weakens "))
+        .map(String::from)
+        .collect()
+}
+
+const OFF: &str = "off = true";
+const APP_OFF: &str = "[check.\"build/app\"]\noff = true\n";
+
+/// A project that moves takes its check with it, so a check turned off where the project is now is
+/// one the change lost, also while a project beside it keeps its own.
+#[test]
+fn a_check_turned_off_where_its_project_went_is_gone() {
+    let shared = "weakens build/ee: it is gone: the check every project shares is turned off";
+    let at = |check: &str, folder: &str| {
+        format!(
+            "weakens {check}: it is gone: its project is in {folder} now, where it is turned off"
+        )
+    };
+    let mut wrong = Vec::new();
+    for (what, projects, was, now, expected) in [
+        (
+            "renamed, shared off",
+            &RENAMED,
+            ("", ""),
+            (OFF, ""),
+            shared.to_owned(),
+        ),
+        (
+            "renamed, off by its table",
+            &RENAMED,
+            ("", ""),
+            ("", APP_OFF),
+            at("build/ee", "app"),
+        ),
+        (
+            "another folder with other files, shared off",
+            &Projects {
+                was: &[EE, EE_CODE],
+                moves: &[],
+                removes: &["ee"],
+                writes: &[("app/mark", "app\n"), ("app/main", "code of app\n")],
+            },
+            ("", ""),
+            (OFF, ""),
+            shared.to_owned(),
+        ),
+        (
+            "renamed beside one that keeps it, off by its table",
+            &RENAMED_BESIDE,
+            ("", ""),
+            ("", APP_OFF),
+            at("build/ee", "app"),
+        ),
+        (
+            "renamed beside one that keeps it by its table, shared off",
+            &RENAMED_BESIDE,
+            ("", ""),
+            (OFF, "[check.\"build/web\"]\noff = false\n"),
+            shared.to_owned(),
+        ),
+        (
+            "renamed, on by its old table alone",
+            &RENAMED_BESIDE,
+            (OFF, "[check.\"build/ee\"]\noff = false\n"),
+            (OFF, ""),
+            at("build/ee", "app"),
+        ),
+        (
+            "renamed with its code edited but for one file",
+            &Projects {
+                was: &[EE, EE_CODE, ("ee/more", "more\n"), WEB],
+                writes: &[("app/main", "other words\n")],
+                ..RENAMED
+            },
+            ("", ""),
+            ("", APP_OFF),
+            at("build/ee", "app"),
+        ),
+        (
+            "joins one above",
+            &Projects {
+                was: &[("a/b/mark", "b\n"), ("a/b/main", "code\n"), WEB],
+                moves: &[],
+                removes: &["a/b/mark"],
+                writes: &[("a/mark", "a\n")],
+            },
+            ("", ""),
+            ("", "[check.\"build/a\"]\noff = true\n"),
+            at("build/a/b", "a"),
+        ),
+        (
+            "splits, one of them off",
+            &Projects {
+                was: &[EE, ("ee/x/main", "x\n"), ("ee/y/main", "y\n")],
+                moves: &[],
+                removes: &["ee/mark"],
+                writes: &[("ee/x/mark", "x\n"), ("ee/y/mark", "y\n")],
+            },
+            ("", ""),
+            ("", "[check.\"build/ee/y\"]\noff = true\n"),
+            at("build/ee", "ee/y"),
+        ),
+        (
+            "the root goes into a folder",
+            &Projects {
+                was: &[("mark", "root\n"), ("main", "code\n")],
+                moves: &[("mark", "app/mark"), ("main", "app/main")],
+                removes: &[],
+                writes: &[],
+            },
+            ("", ""),
+            ("", APP_OFF),
+            at("build", "app"),
+        ),
+    ] {
+        let found = weakened(projects, was, now);
+        if found != [expected.clone()] {
+            wrong.push(format!("{what}: {found:#?}, not {expected}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Only a project that surely moved lost its check: one that went, or whose new folder may as well
+/// be another project, did not.
+#[test]
+fn a_check_goes_with_its_project_when_no_other_is_surely_the_same() {
+    let gone = |writes: &'static [(&'static str, &'static str)]| Projects {
+        was: &[EE, EE_CODE, WEB],
+        moves: &[],
+        removes: &["ee"],
+        writes,
+    };
+    let mut wrong = Vec::new();
+    for (what, projects, was, now) in [
+        ("renamed only", RENAMED, ("", ""), ("", "")),
+        (
+            "renamed, on by its table though shared off",
+            RENAMED,
+            ("", ""),
+            (OFF, "[check.\"build/app\"]\noff = false\n"),
+        ),
+        (
+            "renamed, run in another folder by its table",
+            Projects {
+                writes: &[("docs/a.md", "docs\n")],
+                ..RENAMED
+            },
+            ("", ""),
+            ("", "[check.\"build/app\"]\ndir = \"docs\"\n"),
+        ),
+        ("removed", gone(&[]), ("", ""), ("", "")),
+        (
+            "the only one removed, shared off",
+            Projects {
+                was: &[EE, EE_CODE],
+                ..gone(&[])
+            },
+            ("", ""),
+            (OFF, ""),
+        ),
+        (
+            "no project any more, shared off",
+            Projects {
+                was: &[EE, EE_CODE],
+                removes: &["ee/mark"],
+                ..gone(&[])
+            },
+            ("", ""),
+            (OFF, ""),
+        ),
+        (
+            "removed, and another one is off",
+            gone(&[("app/mark", "app\n"), ("app/main", "code of app\n")]),
+            ("", ""),
+            ("", APP_OFF),
+        ),
+        (
+            "removed, and another one with the same mark is off",
+            gone(&[("app/mark", "ee\n"), ("app/main", "code of app\n")]),
+            ("", ""),
+            ("", APP_OFF),
+        ),
+        (
+            "removed, and another one with the same code is off",
+            gone(&[("app/mark", "app\n"), ("app/main", "code of ee\n")]),
+            ("", ""),
+            ("", APP_OFF),
+        ),
+        (
+            "in another folder with another mark, which may be another one",
+            Projects {
+                writes: &[("app/mark", "app\n")],
+                ..RENAMED_BESIDE
+            },
+            ("", ""),
+            ("", APP_OFF),
+        ),
+        (
+            "renamed, and another one is off",
+            Projects {
+                writes: &[("tools/mark", "tools\n")],
+                ..RENAMED_BESIDE
+            },
+            ("", ""),
+            ("", "[check.\"build/tools\"]\noff = true\n"),
+        ),
+        (
+            "one added that is off",
+            Projects {
+                moves: &[],
+                writes: &[("app/mark", "app\n")],
+                ..RENAMED
+            },
+            ("", ""),
+            ("", APP_OFF),
+        ),
+    ] {
+        let found = weakened(&projects, was, now);
+        if !found.is_empty() {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a project leaves behind in its old folder is not where it went, though the project above
+/// has the check on.
+#[test]
+fn a_check_is_gone_when_its_project_moved_and_left_a_file_to_one_that_has_it() {
+    let each = "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"Cargo.toml\"\n";
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    let repo = Repo::new(
+        each,
+        &[
+            ("Cargo.toml", package("root").as_str()),
+            (
+                "ee/Cargo.toml",
+                &format!("{}\n[workspace]\n", package("ee")),
+            ),
+            ("ee/src/lib.rs", "// ee\n"),
+            ("ee/README.md", "ee\n"),
+        ],
+    );
+    repo.branch("feat/x");
+    std::fs::create_dir_all(repo.path("app")).unwrap();
+    repo.git(&["mv", "ee/Cargo.toml", "ee/src", "app"]);
+    repo.write("fearlezz.toml", &full(&format!("{each}\n{APP_OFF}")));
+    repo.commit("ee is app");
+    let out = ci(&repo);
+    let said = "weakens build/ee: it is gone: its project is in app now, where it is turned off";
+    assert!(out.stdout.contains(said), "{}{}", out.stdout, out.stderr);
+}
+
+/// A project inside the old folder that was there, off, before is another one, and one that joins a
+/// project above that has the check on is proven there, whatever else is new and off.
+#[test]
+fn a_cargo_project_that_is_proven_elsewhere_or_was_another_lost_no_check() {
+    let each = "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"Cargo.toml\"\n";
+    let own = |folder: &str, off: bool| format!("[check.\"build/{folder}\"]\noff = {off}\n");
+    let alone =
+        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[workspace]\n");
+    let nested = own("ee/fuzz", true);
+    let repo = Repo::new(
+        &format!("{each}\n{nested}"),
+        &[
+            ("ee/Cargo.toml", alone("ee").as_str()),
+            ("ee/src/lib.rs", "// ee\n"),
+            ("ee/fuzz/Cargo.toml", alone("fuzz").as_str()),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.git(&["rm", "-rq", "ee/Cargo.toml", "ee/src"]);
+    repo.commit("only the fuzzer stays");
+    let out = ci(&repo);
+    assert!(
+        out.stdout.contains("checks to run"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+
+    let workspace = |members: &str| format!("[workspace]\nmembers = [{members}]\n");
+    let repo = Repo::new(
+        each,
+        &[
+            ("a/Cargo.toml", workspace("").as_str()),
+            ("a/b/Cargo.toml", alone("b").as_str()),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("a/Cargo.toml", &workspace("\"b\""));
+    repo.write(
+        "a/b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("c/Cargo.toml", &alone("c"));
+    let shared_off = each.replace("each", "off = true\neach");
+    repo.write(
+        "fearlezz.toml",
+        &full(&format!("{shared_off}\n{}", own("a", false))),
+    );
+    repo.commit("b joins a, and c is new");
+    let out = ci(&repo);
+    assert!(
+        out.stdout.contains("checks to run"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(!out.stdout.contains("weakens"), "{}", out.stdout);
+}
+
+/// A project that joins a workspace above whose check was off all along is proven no more.
+#[test]
+fn a_check_is_gone_when_its_project_joins_one_that_was_never_checked() {
+    let config = "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"Cargo.toml\"\n\n\
+         [check.\"build/a\"]\noff = true\n";
+    let workspace = |members: &str| format!("[workspace]\nmembers = [{members}]\n");
+    let alone = workspace("");
+    let package = "[package]\nname = \"b\"\nversion = \"0.1.0\"\n";
+    let own = format!("{package}\n[workspace]\n");
+    let repo = Repo::new(
+        config,
+        &[
+            ("a/Cargo.toml", &alone),
+            ("a/b/Cargo.toml", &own),
+            ("a/b/src/lib.rs", ""),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("a/Cargo.toml", &workspace("\"b\""));
+    repo.write("a/b/Cargo.toml", package);
+    repo.commit("one workspace");
+    let out = ci(&repo);
+    assert!(!out.ok, "{}", out.stdout);
+    let said = "weakens build/a/b: it is gone: its project is in a now, where it is turned off";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+}
+
 #[test]
 fn narrowing_or_dropping_the_inputs_weakens_nothing() {
     for inputs in ["inputs = [\"src/other/**\"]\n", ""] {
