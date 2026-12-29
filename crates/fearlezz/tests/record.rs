@@ -423,16 +423,16 @@ fn app_lists(repo: &Repo) -> bool {
         .any(|said| said.contains(r#"{"kind":"still","file":"home.png","id":"home"}"#))
 }
 
-/// Why the one run of `app-look` failed, as its result keeps it.
+/// The one run of `app-look`, as its result is kept.
 #[cfg(target_os = "linux")]
-fn stored_why(repo: &Repo) -> serde_json::Value {
+fn stored(repo: &Repo) -> serde_json::Value {
     let within = |dir: &std::path::Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
     let result = within(&repo.path(".git/fearlezz/results"))
         .flat_map(|key| within(&key.path()))
         .find(|file| file.path().extension().is_some_and(|e| e == "json"))
         .unwrap();
     let result = std::fs::read(result.path()).unwrap();
-    serde_json::from_slice::<serde_json::Value>(&result).unwrap()["why"].take()
+    serde_json::from_slice(&result).unwrap()
 }
 
 /// A machine without the screen's tool skips a recording test; CI's runners have it, so
@@ -621,6 +621,13 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
             Some(": findings.jsonl line 2: "),
             false,
         ),
+        (
+            vec![format!(
+                "{lint}; echo broken > \"$FEARLEZZ_OUT/proof.jsonl\"; exit 1"
+            )],
+            Some(": proof.jsonl line 1: "),
+            false,
+        ),
     ] {
         let repo = Repo::new(
             &format!(
@@ -648,7 +655,14 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         // would reuse an earlier pass over this failure.
         if fails.is_some_and(|why| why.contains("its recording failed")) {
             let code = i32::from(steps[0].ends_with("exit 1"));
-            assert_eq!(stored_why(&repo), serde_json::json!({ "exit": code }));
+            let kept = stored(&repo);
+            assert_eq!(kept["why"], serde_json::json!({ "exit": code }));
+            assert_eq!(kept["cause"], "recording");
+            assert!(
+                out.stdout.contains("fix what the `record:` lines"),
+                "{}",
+                out.stdout
+            );
         }
         // Advice about the findings only where they are the matter.
         let apart = log.contains("a check of its own");

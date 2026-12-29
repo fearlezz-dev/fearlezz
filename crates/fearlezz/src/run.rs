@@ -179,7 +179,11 @@ pub(crate) fn execute(
     let why = (!passed).then(|| {
         never.unwrap_or_else(|| {
             // An exit its findings explain is not what failed it, but for a test that failed too.
-            let exit = if ended_well { Some(0) } else { exit_code };
+            let exit = if ended_well || only_unrecorded {
+                Some(0)
+            } else {
+                exit_code
+            };
             let why = shown(&findings, generated_failed, tests, exit, errors);
             let test_failed = cases.iter().any(|c| c.failed);
             match end {
