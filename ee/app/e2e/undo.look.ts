@@ -140,3 +140,96 @@ test("Undo pressed while the looks right is under way leaves with the page, of o
   await expect.poll(() => asked[1]).toEqual([mine(LIGHT)]);
   expect(bodies[1]!.after).toEqual([bodies[0]!.id]);
 });
+
+/** Presses the mouse down on `button`, lets `meanwhile` happen, and only then lets go. */
+async function during(page: Page, button: string, meanwhile: () => Promise<void>) {
+  await page.locator(button).hover();
+  await page.mouse.down();
+  await meanwhile();
+  await page.mouse.up();
+}
+/** Goes back to the change just said to look right, onto the one of its pictures `all` this shows. */
+async function stepBack(page: Page, all: string[]): Promise<string> {
+  await page.keyboard.press("k");
+  await expect.poll(async () => all.map(keyOf).includes((await stage(page).getAttribute("data-key"))!)).toBe(true);
+  return (await stage(page).getAttribute("data-key"))!.slice(CHECK.length + 1);
+}
+const UNDO = "[data-withdraw]";
+const TOGGLE = "[data-say=looks_right]";
+
+for (const [name, button] of [["Undo", UNDO], ["the pressed looks right", TOGGLE]] as const) {
+  test(`${name} stays of one's own when another person's looks right comes in before the mouse is let go`, async ({ page }) => {
+    const { asked, says } = await open(page);
+    await yes(page);
+    says(ME);
+    await pick(page, keyOf(LIGHT));
+    await expect(page.locator("[data-review]")).toContainText(`by ${ME}`);
+    await during(page, button, async () => {
+      says(THEM);
+      await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+    });
+    await expect.poll(() => asked.slice(1)).toEqual([[mine(LIGHT)]]);
+    await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "looks_right");
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+    // A press of its own beside their name is of everyone's still.
+    await page.locator(button).click();
+    await expect.poll(() => asked.slice(2)).toEqual([[everyones(LIGHT)]]);
+  });
+
+  test(`${name} on a change stays of one's own on each when another person says it of the picture shown meanwhile`, async ({ page }) => {
+    const { asked, says } = await open(page, structuredClone(WORK.changes!.world));
+    await yes(page);
+    const all = asked[0]!.map((s) => s.picture);
+    expect(all.length).toBe(3);
+    for (const picture of all) says(ME, picture);
+    const shown = await stepBack(page, all);
+    await during(page, button, async () => {
+      says(THEM, shown);
+      await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+    });
+    await expect.poll(() => asked.slice(1)).toEqual([all.map(mine)]);
+    // Theirs stands, and one's own on the others is gone.
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+    await expect(page.locator(TOGGLE)).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test(`${name} on a change stays of one's own on each when another person says it of another of its pictures meanwhile`, async ({ page }) => {
+    const { asked, says } = await open(page, structuredClone(WORK.changes!.world));
+    await yes(page);
+    const all = asked[0]!.map((s) => s.picture);
+    for (const picture of all) says(ME, picture);
+    const shown = await stepBack(page, all);
+    await expect(page.locator(UNDO)).toHaveAttribute("title", /on all 3 pictures/);
+    await during(page, button, async () => {
+      says(THEM, all.find((p) => p !== shown));
+      await expect(page.locator(UNDO)).toHaveAttribute("title", /on all 2 pictures/);
+    });
+    await expect.poll(() => asked.slice(1)).toEqual([all.map(mine)]);
+  });
+}
+
+test("a looks right being pressed never takes back the one another person gave before the mouse is let go", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await during(page, TOGGLE, async () => {
+    says(THEM);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  // The next press is of its own, so what was asked before it is all there.
+  await page.locator(UNDO).click();
+  await expect.poll(() => asked).toEqual([[everyones(LIGHT)]]);
+});
+
+test("Undo of the last looks right elsewhere asks nothing once another person gave it before the mouse is let go", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await yes(page);
+  says(ME);
+  await during(page, UNDO, async () => {
+    says(THEM);
+    await expect(page.locator(UNDO)).toHaveCount(0);
+  });
+  await pick(page, keyOf(LIGHT));
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  expect(asked.slice(1)).toEqual([]);
+});
