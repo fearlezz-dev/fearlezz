@@ -66,6 +66,7 @@ pub(crate) fn execute(
     };
     let (ended, mut builtin_found) = start(check, at, &dir, &listed, out)?;
     let (exit_ok, exit_code, reported) = ended.exit();
+    let unrecorded = ended.unrecorded();
     let never = ended.never(&log);
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let run = crate::read::Run {
@@ -101,6 +102,10 @@ pub(crate) fn execute(
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
         if !exit_ok && !found.is_empty() {
             end = explained(spec, exit_code, reported, &unread, &run)?;
+            // They say nothing of a picture that is missing.
+            if unrecorded && matches!(end, End::Well) {
+                end = End::Failed;
+            }
         }
         // One that failed for something else is told by its exit.
         if check.always_reports()
@@ -243,8 +248,8 @@ fn explained(
             &run.out.join(crate::read::LOG),
             &[
                 "fearlezz: its findings do not explain this failure, since the last command did \
-               not run, was not recorded or did not report them; give the tool that reports \
-               findings a check of its own"
+               not run or did not report them; give the tool that reports findings a check of \
+               its own"
                     .to_string(),
             ],
         )?;
@@ -400,6 +405,8 @@ enum Ended {
         exit: Exit,
         /// Whether the last command gave that exit, and wrote the findings if a file holds them.
         reported: bool,
+        /// Whether its recording did not get what the check asks for.
+        unrecorded: bool,
     },
     /// It never ran, for this reason.
     Never(Why),
@@ -411,6 +418,7 @@ impl Ended {
         Ended::Ran {
             exit,
             reported: false,
+            unrecorded: false,
         }
     }
 
@@ -418,9 +426,20 @@ impl Ended {
     /// the findings.
     fn exit(&self) -> (bool, Option<i32>, bool) {
         match self {
-            Ended::Ran { exit, reported } => (exit.success(), exit.code(), *reported),
+            Ended::Ran { exit, reported, .. } => (exit.success(), exit.code(), *reported),
             Ended::Never(_) => (false, None, false),
         }
+    }
+
+    /// Whether its recording did not get what the check asks for.
+    fn unrecorded(&self) -> bool {
+        matches!(
+            self,
+            Ended::Ran {
+                unrecorded: true,
+                ..
+            }
+        )
     }
 
     /// What kept its command from running, the shell not finding it (named in `log`) included.
@@ -515,8 +534,7 @@ struct Steps<'a, S> {
     stdout: File,
     log: File,
     screen: Option<S>,
-    /// Whether the last step ran, was recorded when the check records it, and wrote the
-    /// findings, if a file holds them.
+    /// Whether the last step ran and wrote the findings, if a file holds them.
     reported: bool,
     /// Whether the last step's recording did not get what the check asks for, which no finding
     /// explains whatever its command exits with.
@@ -586,6 +604,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
         Ok(Ended::Ran {
             exit: ran.exit,
             reported: self.reported,
+            unrecorded: self.unrecorded,
         })
     }
 }
@@ -608,7 +627,6 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
         // Read here, since masking the secrets in it after the steps changes the file too.
         let report = self.report();
         self.reported = last
-            && !self.unrecorded
             && (report.is_none() || report != before)
             && self
                 .joined

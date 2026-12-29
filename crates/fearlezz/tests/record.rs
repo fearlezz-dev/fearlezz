@@ -580,6 +580,7 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         ),
         // No window ever appeared, so there is no picture the finding could stand beside.
         (vec![format!("{lint}; exit 1")], false, false),
+        (vec![format!("{lint}; exit 2")], false, false),
     ] {
         let repo = Repo::new(
             &format!(
@@ -594,6 +595,12 @@ fn a_finding_excuses_its_tools_exit_but_no_failed_recording() {
         assert_eq!(out.ok, passes, "{steps:?}\n{}\n{log}", out.stdout);
         assert_eq!(log.contains("record: still home.png "), listed, "{log}");
         assert_eq!(app_lists(&repo), listed, "{steps:?}\n{log}");
+        // What failed is still told: advice about the findings only where they are the matter, and
+        // an exit the tool never ends with for a problem.
+        let apart = log.contains("a check of its own");
+        assert_eq!(apart, !passes && listed, "{steps:?}\n{log}");
+        let crashed = out.stdout.contains("does not mean it found problems");
+        assert_eq!(crashed, steps[0].ends_with("exit 2"), "{}", out.stdout);
         // A pass says its recording was judged, so it is kept; the first run here also reads the
         // proof the one above wrote.
         for reused in ["0 reused", "1 reused"].iter().filter(|_| passes) {
