@@ -1298,6 +1298,69 @@ fn letting_a_tool_be_silent_weakens_the_proof() {
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
 }
 
+/// Silence is named beside whatever else a change weakens, also for one project's copy of a check,
+/// and naming the silence a tool may have already, or taking it away, weakens nothing.
+#[test]
+fn silence_is_named_beside_what_else_weakens_and_for_each_copy() {
+    let config = |silent: bool, lints: &str, more: &str| {
+        format!(
+            "[env]\nup = \"true\"\n[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\n\
+             stage = \"working\"\n{more}\n[check.lint.findings]\nread = \"eslint\"\n\
+             silent = {silent}\nlints = [\"eslint\"]\n[lints.eslint]\neqeqeq = \"gate\"\n{lints}"
+        )
+    };
+    let services = "needs = [\"services\"]";
+    let own = |silent: bool| format!("[check.\"lint/ee\".findings]\nsilent = {silent}\n");
+    let silent = |id: &str| format!("weakens {id}: its tool may leave no findings report");
+    let mut wrong = Vec::new();
+    for (what, was, now, expected) in [
+        (
+            "with a lint exception and no services",
+            config(false, "", services),
+            config(true, "no-var = \"off\"\n", ""),
+            vec![
+                "weakens lint/ee: it no longer gets the services of [env]".to_string(),
+                silent("lint/ee"),
+                "weakens lint/web: it no longer gets the services of [env]".to_string(),
+                silent("lint/web"),
+                "weakens lints.eslint.no-var: it is added at off, and without it a finding may be a gate".to_string(),
+            ],
+        ),
+        (
+            "one copy",
+            config(false, "", ""),
+            config(false, &own(true), ""),
+            vec![silent("lint/ee")],
+        ),
+        (
+            "taken away",
+            config(true, "", ""),
+            config(false, "", ""),
+            vec![],
+        ),
+        (
+            "one copy keeps what it had",
+            config(false, &own(true), ""),
+            config(false, &own(true), services),
+            vec![],
+        ),
+    ] {
+        let repo = Repo::new(&was, &[("web/package.json", "{}\n"), ("ee/package.json", "{}\n")]);
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &now);
+        repo.commit("config");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let mut found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        found.sort_unstable();
+        expected.sort_unstable();
+        if found != expected {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A pass that does not say its tool left a report may stand on none. The inputs are the same,
 /// so what a person said of its pictures holds, and a check whose tool may be silent stands.
 #[test]

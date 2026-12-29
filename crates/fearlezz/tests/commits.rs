@@ -218,3 +218,32 @@ fn a_push_on_github_actions_never_asks_gh() {
     assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
     assert!(!asked.exists(), "gh was asked on a push");
 }
+
+#[test]
+fn allowing_more_commit_types_weakens_the_proof() {
+    let ci = |base: &str, head: &str| {
+        let types = |types: &str| format!("[commits]\n{types}\n");
+        let repo = Repo::new(&types(base), &[("src/a.txt", "1\n")]);
+        repo.branch("feat/x");
+        let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+        repo.write("fearlezz.toml", &config.replace(&types(base), &types(head)));
+        repo.commit("feat: other types");
+        repo.fz(&["run", "--ci"])
+    };
+    for (base, head, how) in [
+        ("", "types = [\"feat\", \"fix\", \"wip\"]", "(+wip)"),
+        (
+            "types = [\"feat\", \"fix\", \"docs\", \"style\", \"refactor\", \"perf\", \"test\", \"build\", \"ci\"]",
+            "",
+            "(+chore, +revert)",
+        ),
+    ] {
+        let out = ci(base, head);
+        assert!(!out.ok, "{head}: {}", out.stdout);
+        let line = format!("weakens commits.types: it takes more types {how}");
+        assert!(out.stdout.contains(&line), "{line}: {}", out.stdout);
+    }
+    let fewer = ci("", "types = [\"fix\", \"feat\"]");
+    assert!(fewer.ok, "{}\n{}", fewer.stdout, fewer.stderr);
+    assert!(!fewer.stdout.contains("weakens"), "{}", fewer.stdout);
+}

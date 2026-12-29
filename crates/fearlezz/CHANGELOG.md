@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.2](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.1...v0.18.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* an old finding no longer hides a joined command that never ran ([#281](https://github.com/fearlezz-dev/fearlezz/issues/281)) ([605f6ae](https://github.com/fearlezz-dev/fearlezz/commit/605f6ae46d7a6fc4c6bb6c0ff2d29d9f3993c822))
+* every still is listed when several Flutter test files take them at once ([#278](https://github.com/fearlezz-dev/fearlezz/issues/278)) ([bc0c97d](https://github.com/fearlezz-dev/fearlezz/commit/bc0c97d576078161ca022c46c60b6d1fcea8ab2f))
+
 ## [0.18.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.0...v0.18.1) (2026-12-29)
 
 
