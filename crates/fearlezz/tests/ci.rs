@@ -413,9 +413,15 @@ fn weakened(
             "[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"mark\"\n{shared}\n{own}"
         )
     };
+    weakened_from(projects, &config(shared, was), &config(now_shared, now))
+}
+
+/// What a proof says is weaker once the projects changed so and the config is `now` instead of
+/// `was`.
+fn weakened_from(projects: &Projects, was: &str, now: &str) -> Vec<String> {
     let mut files = vec![("README.md", "readme\n")];
     files.extend(projects.was);
-    let repo = Repo::new(&config(shared, was), &files);
+    let repo = Repo::new(was, &files);
     repo.branch("feat/x");
     for (from, to) in projects.moves {
         std::fs::create_dir_all(repo.path(to).parent().unwrap()).unwrap();
@@ -427,7 +433,7 @@ fn weakened(
     for (path, text) in projects.writes {
         repo.write(path, text);
     }
-    repo.write("fearlezz.toml", &full(&config(now_shared, now)));
+    repo.write("fearlezz.toml", &full(now));
     repo.commit("move");
     let out = ci(&repo);
     assert!(
@@ -813,6 +819,140 @@ fn a_check_is_gone_when_its_project_joins_one_that_was_never_checked() {
     assert!(!out.ok, "{}", out.stdout);
     let said = "weakens build/a/b: it is gone: its project is in a now, where it is turned off";
     assert!(out.stdout.contains(said), "{}", out.stdout);
+}
+
+/// The shared check `build` for each folder with `marker`, beside `more` of its table and others.
+fn each(marker: &str, more: &str) -> String {
+    format!("[check.build]\nrun = \"true\"\nstage = \"working\"\neach = \"{marker}\"\n{more}\n")
+}
+
+/// A check that looks for another file loses the projects that stay where they are without it.
+#[test]
+fn a_check_is_gone_from_a_project_that_stays_when_each_names_another_file() {
+    const ALONE: &str = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[workspace]\n";
+    let stays = |was: &'static [(&'static str, &'static str)]| Projects {
+        was,
+        moves: &[],
+        removes: &[],
+        writes: &[],
+    };
+    let lost = |check: &str, place: &str| {
+        format!(
+            "weakens {check}: it is gone: its project is still {place}, but each names kind now, not mark"
+        )
+    };
+    let ee = || vec![lost("build/ee", "in ee")];
+    let beside = stays(&[EE, EE_CODE, WEB, ("web/kind", "")]);
+    let none = stays(&[EE, EE_CODE, WEB]);
+    let both = || vec![lost("build/ee", "in ee"), lost("build/web", "in web")];
+    let mut wrong = Vec::new();
+    for (what, projects, now, expected) in [
+        ("one beside it keeps it", &beside, "", ee()),
+        ("one beside it, all off", &beside, OFF, {
+            // The one beside it is where it was, and named as any check that is turned off.
+            let mut all = ee();
+            all.push("weakens build/web: it is gone".to_owned());
+            all
+        }),
+        ("no project has the file", &none, "", both()),
+        ("no project has the file, off", &none, OFF, both()),
+        (
+            "the root, with one below",
+            &stays(&[("mark", ""), ("main", "code\n"), ("web/kind", "")]),
+            "",
+            vec![lost("build", "at the root")],
+        ),
+        (
+            "one above has the file, off",
+            &stays(&[("a/b/mark", ""), ("a/kind", "")]),
+            "[check.\"build/a\"]\noff = true",
+            vec![lost("build/a/b", "in a/b")],
+        ),
+    ] {
+        let found = weakened_from(projects, &each("mark", ""), &each("kind", now));
+        if found != expected {
+            wrong.push(format!("{what}: {found:#?}, not {expected:#?}"));
+        }
+    }
+    // The root had a check of its own beside it, which never ran the other's project.
+    let projects = stays(&[
+        ("Cargo.toml", ALONE),
+        ("ee/Cargo.toml", ALONE),
+        ("kind", ""),
+    ]);
+    let found = weakened_from(&projects, &each("Cargo.toml", ""), &each("kind", ""));
+    let expected = "weakens build/ee: it is gone: its project is still in ee, but each names kind now, not Cargo.toml";
+    if found != [expected] {
+        wrong.push(format!(
+            "one above that had its own: {found:#?}, not {expected}"
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Another file for `each` takes no check from a project that has that file too, that one above
+/// newly takes in, that went, or that moved to where the check is.
+#[test]
+fn a_check_whose_each_names_another_file_stays_with_what_it_still_proves() {
+    let beside = Projects {
+        was: &[EE, EE_CODE, WEB, ("web/kind", "")],
+        moves: &[],
+        removes: &[],
+        writes: &[],
+    };
+    let mut wrong = Vec::new();
+    for (what, projects) in [
+        (
+            "it has the new file too",
+            Projects {
+                writes: &[("ee/kind", "")],
+                ..beside
+            },
+        ),
+        (
+            "its file got the new name",
+            Projects {
+                moves: &[("ee/mark", "ee/kind")],
+                ..beside
+            },
+        ),
+        (
+            "one above has the file",
+            Projects {
+                was: &[("a/b/mark", "b\n"), ("a/b/main", "code\n"), ("a/kind", "")],
+                ..beside
+            },
+        ),
+        (
+            "removed",
+            Projects {
+                removes: &["ee"],
+                ..beside
+            },
+        ),
+        (
+            "removed, and no project has the file",
+            Projects {
+                was: &[EE, EE_CODE],
+                removes: &["ee"],
+                ..beside
+            },
+        ),
+        (
+            "renamed",
+            Projects {
+                moves: &[("ee", "app")],
+                writes: &[("app/kind", "")],
+                ..beside
+            },
+        ),
+    ] {
+        let found = weakened_from(&projects, &each("mark", ""), &each("kind", ""));
+        if !found.is_empty() {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
