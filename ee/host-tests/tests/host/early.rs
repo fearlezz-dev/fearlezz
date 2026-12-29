@@ -338,7 +338,11 @@ pub(crate) fn undoing_ones_last_takes_ones_own_early_yeses_too() {
     let job = Job::local(REPO, "early/undo-mine", &cli_token("writer"));
     let run = proven(&job, &look, &files, &json!({}));
     yes(&run, &writer);
-    assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "the list by its card"
+    );
     let ci = Job::pull(REPO, 225, "early/undo-mine").at(&commit("e225"), 225);
     let run = proven(&ci, &look, &files, &json!({}));
     assert_eq!(standing(225), ["looks_right", "looks_right"], "both count");

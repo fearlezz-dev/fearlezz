@@ -532,7 +532,7 @@ pub(crate) fn undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own() 
     assert_eq!(standing, ["waits", "waits", "looks_right"], "{now:#}");
     // With nothing of theirs left it changes nothing.
     all_taken(&ask(&run, &writer, undo()));
-    assert_eq!(givers(&snapshot(184)), theirs);
+    assert_eq!(givers(&snapshot(184)), theirs, "said again");
 
     // The old pictures again: the admin's word on the first holds, and nothing of the writer's.
     proven_stills(&first.at(&commit("c184"), 3184), "mine older", 3);
@@ -559,11 +559,19 @@ pub(crate) fn a_looks_right_and_its_undo_in_one_ask_come_to_nothing() {
     let undo = json!({ "said": [mine(0)], "id": "undo", "after": ["yes"] });
     all_taken(&say(&run, "said", Some(&writer), &[], &undo));
     let late = json!({ "said": [right(0, "at once")], "id": "yes" });
-    assert_eq!(refused(&say(&run, "said", Some(&writer), &[], &late)), [0]);
+    assert_eq!(
+        refused(&say(&run, "said", Some(&writer), &[], &late)),
+        [0],
+        "the undo came first"
+    );
     right_on(&snapshot(185), &[picture(1)]);
 
     // `own` alone, as an older page says it of a film, never takes anything back on a still.
     let own = json!({ "said": [{"check": "screens", "picture": picture(1), "say": "take_back", "own": true}] });
-    assert_eq!(refused(&say(&run, "said", Some(&writer), &[], &own)), [0]);
+    assert_eq!(
+        refused(&say(&run, "said", Some(&writer), &[], &own)),
+        [0],
+        "`own` alone on a still"
+    );
     right_on(&snapshot(185), &[picture(1)]);
 }

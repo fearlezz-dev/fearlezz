@@ -709,7 +709,7 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     let undo = |who: &str| refused(&say(&run, "said", Some(who), &[], &mine));
     assert_eq!(undo(&writer), none, "nothing of theirs is left");
     assert_eq!(given(), [json!("admin")], "never the admin's");
-    assert_eq!(undo(&admin), none);
+    assert_eq!(undo(&admin), none, "the admin's own");
     assert_eq!(given(), [Value::Null; 0], "their own");
     assert_eq!(standing(919), (true, false), "it still asks nobody");
     let answer = say(&run, "verdicts", Some(&writer), &[], &right);
