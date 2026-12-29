@@ -1924,6 +1924,8 @@ function ReviewBar(props: {
     const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
     if (list.length) void send(list);
   };
+  /** Enter held down presses a button again and again; only a press of its own counts. */
+  const once = (e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault();
   const REST = "Take back that everything else looks right";
   // A note of another variant, made here in its place and words.
   const copy = async (from: Elsewhere) => {
@@ -1968,8 +1970,7 @@ function ReviewBar(props: {
               }
               // Pressed again, it takes the verdict back, as Undo does.
               onClick={press}
-              // Enter held down presses it again and again; only a press of its own counts.
-              onKeyDown={(e: KeyboardEvent) => e.repeat && e.key === "Enter" && e.preventDefault()}
+              onKeyDown={once}
             >
               Looks right
               <Show when={(props.change?.length ?? 0) > 1}><span class="rv-long">, all {props.change?.length}</span></Show>
@@ -2049,7 +2050,7 @@ function ReviewBar(props: {
                 by <b>{v().by}</b>
               </span>
               <Show when={canSay(props.viewer) && !never()}>
-                <Button kind="text" keyHint="U" data-withdraw title={props.undoesRest ? `${REST} (u)` : props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
+                <Button kind="text" keyHint="U" data-withdraw onKeyDown={once} title={props.undoesRest ? `${REST} (u)` : props.undoCount > 1 ? `Take back looks right on all ${props.undoCount} pictures it was said of (u)` : "Take back looks right (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
                   {props.undoesRest ? "Undo everything else" : "Undo"}
                 </Button>
               </Show>
@@ -2057,7 +2058,7 @@ function ReviewBar(props: {
           )}
         </Show>
         <Show when={variesByItself(props.shown) && !localBy(props.run) && mayTakeBack(props.state, props.run, props.shown, props.viewer)}>
-          <Button kind="text" keyHint="U" data-withdraw title={props.undoesRest ? `${REST} (u)` : "Take back your own looks right on this film (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
+          <Button kind="text" keyHint="U" data-withdraw onKeyDown={once} title={props.undoesRest ? `${REST} (u)` : "Take back your own looks right on this film (u)"} onClick={(e: MouseEvent) => void undo(start(e))}>
             {props.undoesRest ? "Undo everything else" : "Undo your looks right"}
           </Button>
         </Show>
@@ -2067,10 +2068,11 @@ function ReviewBar(props: {
               kind="text"
               keyHint="U"
               data-withdraw
+              onKeyDown={once}
               title={`Take back looks right on ${title(list()[0]!.parts)}${list().length > 1 ? ` and ${list().length - 1} more` : ""} (u)`}
               onClick={(e: MouseEvent) => void undo(start(e))}
             >
-              Undo
+              {props.undoesRest ? "Undo everything else" : "Undo"}
             </Button>
           )}
         </Show>

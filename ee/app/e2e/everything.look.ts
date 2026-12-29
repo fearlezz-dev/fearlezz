@@ -306,6 +306,35 @@ test("Undo once the panel is closed is of everything else, never of what a colle
   await expect(undo, "nothing else is left to undo").not.toContainText("everything else");
 });
 
+for (const at of ["a colleague's looks right", "an open note"] as const) {
+  test(`Enter held on Undo beside ${at} takes back everything else and nothing more`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone has no keys");
+    const sent = asks(page);
+    const live = structuredClone(MANY.live as Snapshot);
+    const run = live.runs[0]!;
+    const check = run.checks.find((c) => c.look)!;
+    check.look!.items = check.look!.items.slice(0, 8);
+    const [here, ...others] = check.look!.items.map((p) => p.name);
+    const on = { check: check.id, picture: here!, run: run.id };
+    if (at === "an open note") live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, ...on, also: [] }];
+    else live.verdicts = [{ ...on, key: check.keys![here!]!, by: "bo", at: 1, head: run.head }];
+    await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot" } });
+    await pick(page, `${check.id}/${here}`);
+    await onScreen(page);
+    await ask(page, false);
+    await page.locator("[data-everything-say]").click();
+    await page.locator(panel).getByRole("button", { name: "Close" }).click();
+    const undo = page.locator("[data-withdraw]");
+    await expect(undo).toContainText("Undo everything else");
+    await undo.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(page.locator(right)).toHaveCount(at === "an open note" ? 0 : 1);
+    await expect.poll(() => sent.slice(1).map((s) => [s.said.map((x) => `${x.say} ${x.picture}`), !!s.rest])).toEqual([[others.map((name) => `take_back ${name}`), true]]);
+  });
+}
+
 test("on another picture Undo stays of what that one shows, also a colleague's looks right", async ({ page, isMobile }) => {
   const sent = asks(page);
   const live = structuredClone(MANY.live as Snapshot);
