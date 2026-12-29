@@ -202,16 +202,9 @@ impl Rules {
                     to: h.level.name().into(),
                 });
             }
-            let lost: Vec<&String> = files
-                .iter()
-                .filter(|f| b.covers(f) && !h.covers(f))
-                .collect();
-            if let Some(first) = lost.first() {
-                say(match lost.len() {
-                    1 => format!("it no longer covers {first}"),
-                    n => format!("it no longer covers {first} and {} more files", n - 1),
-                }
-                .into());
+            let lost = files.iter().filter(|f| b.covers(f) && !h.covers(f));
+            if let Some(lost) = crate::floor::some_files(lost) {
+                say(format!("it no longer covers {lost}").into());
             }
             if !kind.same(&h.kind) {
                 say("it checks something else".into());

@@ -107,6 +107,17 @@ pub(crate) fn take_back_all(work: &str, named: &str) -> Statement {
     )
 }
 
+/// The statement that takes back `login`'s own early yes on each picture of `mine`, a JSON array of
+/// `said::Mine`, and each of theirs that leans on it; another person's stays.
+pub(crate) fn take_back_mine(work: &str, login: &str, mine: &str) -> Statement {
+    Statement::new(
+        "DELETE FROM early_yes WHERE work = ?1 AND login = ?2 AND EXISTS (SELECT 1 FROM json_each(?3) s \
+         WHERE early_yes.check_id = json_extract(s.value, '$.check') \
+         AND json_extract(s.value, '$.picture') IN (early_yes.picture, early_yes.looked))",
+        [work.into(), login.into(), mine.into()],
+    )
+}
+
 /// `person`, who gives verdicts on the repository, says picture `item` of check `check` in local
 /// run `run` looks right, having looked at `looked` in its place when that is given. `409` while
 /// the run goes, for anything but a still that says how it changed, when `looked` does not show all

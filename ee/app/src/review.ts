@@ -255,6 +255,15 @@ export function takeBackOwn(run: Run, list: readonly Shown[], by: string): Promi
   }));
 }
 
+/** Takes back everything `by` said themselves of pictures `list`, on whatever they showed, as Undo of what
+ * they said last: none of it comes back later. What another person said stands, also when this page
+ * has not heard of it. A host that does not know this refuses it, and nothing broader is asked. */
+export function takeBackMine(run: Run, list: readonly Shown[], by: string): Promise<Refused[]> {
+  const mine = (ps: readonly Shown[]): WorkChange => ({ kind: "said", mine: ps.map((p) => ({ check: p.check, picture: p.picture.name, by })) });
+  const said = list.map((p): Saying => ({ check: p.check, picture: p.picture.name, say: "take_back", own: true, mine: true }));
+  return told(list, mine, () => tell(run.id, said));
+}
+
 function back(run: Run, list: readonly Shown[], rest: boolean, change: (ps: readonly Shown[]) => WorkChange): Promise<Refused[]> {
   const said = list.map((p): Saying => ({ check: p.check, picture: p.picture.name, say: "take_back", ...(!rest && variesByItself(p) ? { own: true } : {}) }));
   return told(list, change, () => tell(run.id, said, rest));

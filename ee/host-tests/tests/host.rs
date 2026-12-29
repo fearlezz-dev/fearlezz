@@ -475,6 +475,14 @@ fn main() {
             said::taking_everything_back_leaves_words_on_other_content,
         ),
         (
+            "undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own",
+            said::undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own,
+        ),
+        (
+            "a_looks_right_and_its_undo_in_one_ask_come_to_nothing",
+            said::a_looks_right_and_its_undo_in_one_ask_come_to_nothing,
+        ),
+        (
             "a_late_ask_never_undoes_what_was_said_after_it",
             said::a_late_ask_never_undoes_what_was_said_after_it,
         ),
@@ -749,6 +757,10 @@ fn main() {
         (
             "an_early_yes_taken_back_counts_no_more",
             early::an_early_yes_taken_back_counts_no_more,
+        ),
+        (
+            "undoing_ones_last_takes_ones_own_early_yeses_too",
+            early::undoing_ones_last_takes_ones_own_early_yeses_too,
         ),
         (
             "a_note_outweighs_an_early_yes",

@@ -98,38 +98,22 @@ fn keys(items: &[Item], sha: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Read from JSON, so a field a proof gains later needs no word here.
 fn entry(id: &str, outcome: Ran) -> Check {
-    Check {
-        id: id.into(),
-        platform: None,
-        key: None,
-        reused: None,
-        on_main: None,
-        proofs_read: None,
-        run: "true".into(),
-        stage: "working".into(),
-        outcome,
-        seconds: 1.0,
-        exit_code: None,
-        tests: None,
-        cases: Vec::new(),
-        skipped: Vec::new(),
-        gone: None,
-        findings: Vec::new(),
-        findings_elsewhere: 0,
-        output: None,
-        failure: (outcome == Ran::Failed).then(|| fearlezz_proof::Item {
-            what: "w".into(),
-            why: "y".into(),
-            fix: "f".into(),
-        }),
-        not_run: None,
-        unstable: false,
-        no_answer: false,
-        scheduled: false,
-        red: None,
-        log: None,
-    }
+    let failure = (outcome == Ran::Failed).then(|| fearlezz_proof::Item {
+        what: "w".into(),
+        why: "y".into(),
+        fix: "f".into(),
+    });
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "run": "true",
+        "stage": "working",
+        "outcome": outcome,
+        "seconds": 1.0,
+        "failure": failure,
+    }))
+    .unwrap()
 }
 
 /// The review of `head` with no early yes on its work; `early.rs` tests those.

@@ -305,6 +305,7 @@ fn ci_line(check: &Check, result: &RunResult) -> String {
     };
     let coverage = result
         .coverage
+        .filter(|m| !m.partial)
         .map(|m| format!("  {}", m.summary()))
         .unwrap_or_default();
     format!("{word} {}  {secs:.1} s{tests}{coverage}  {run}", check.id)
