@@ -585,6 +585,10 @@ withdrawn?: Array<NamedPicture>,
  */
 undone?: Array<Undone>, 
 /**
+ * The pictures of which a person took back everything of their own, and nothing else.
+ */
+mine?: Array<Mine>, 
+/**
  * The notes the verdicts resolved, as they are now.
  */
 resolved?: Array<Note>, 
@@ -618,6 +622,20 @@ picture: string,
 key: string, 
 /**
  * Whose verdict it was.
+ */
+by: string, };
+
+export type Mine = { 
+/**
+ * The check that took the picture.
+ */
+check: string, 
+/**
+ * Its name in the look.
+ */
+picture: string, 
+/**
+ * Whose it was.
  */
 by: string, };
 
@@ -667,7 +685,13 @@ key?: string,
  * Whether the person was shown that only their own looks right is taken back, as on a film that
  * varies by itself: refused when the picture is no such film, whose every looks right would go.
  */
-own?: boolean, };
+own?: boolean, 
+/**
+ * Whether it is the person's Undo of what they said last: on any picture everything of their own
+ * goes ([`Mine`]), and nothing of anyone else. Sent with `own`, so a host that does not know it
+ * refuses it, or on a film that varies by itself takes back only their own too.
+ */
+mine?: boolean, };
 
 export type Say = "looks_right" | "take_back";
 

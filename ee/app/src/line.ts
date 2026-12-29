@@ -121,12 +121,12 @@ function begin(run: string, rest: boolean): Filling {
 
 /** Drops what still waits that something said later answers: requests sent at once may arrive in
  * any order, so of each picture only the last word is sent, and no looks right that a note said
- * after it would have to follow. An undo of one's own word alone, last, gives way to an earlier one
- * of anyone's, which takes back both. A note such a looks right would have settled stays open. A note
+ * after it would have to follow. Of its undos the one that takes back most is sent, whichever came
+ * last. A note such a looks right would have settled stays open. A note
  * has no id a later ask could name, so one still on its way may arrive after it and stay open. */
 function fold(): void {
-  /** What drops the last word on a picture, when that takes back one's own alone. */
-  const later = new Map<string, (() => void) | undefined>();
+  /** The word kept of a picture so far: how much it takes back, none when it is no undo, and what drops it. */
+  const later = new Map<string, { back: number; drop: () => void }>();
   const noted = new Set<string>();
   for (const { says, on } of [...waiting].reverse()) {
     for (const picture of on ?? []) noted.add(picture);
@@ -134,14 +134,16 @@ function fold(): void {
       const { check, picture, say } = says.said[k]!;
       const of = pictureOf(says.run, check, picture);
       const drop = () => says.dropped.add(k);
-      const own = later.get(of);
-      if (own && say === "take_back" && !says.rest) {
-        own();
-        later.set(of, undefined);
+      // One's own word on what it shows, all of one's own, everyone's.
+      const back = say !== "take_back" ? 0 : says.rest ? 1 : says.said[k]!.mine ? 2 : 3;
+      const kept = later.get(of);
+      if (kept && kept.back > 0 && back > kept.back) {
+        kept.drop();
+        later.set(of, { back, drop });
         continue;
       }
-      if (later.has(of) || (say === "looks_right" && noted.has(of))) drop();
-      if (!later.has(of)) later.set(of, say === "take_back" && says.rest ? drop : undefined);
+      if (kept || (say === "looks_right" && noted.has(of))) drop();
+      if (!kept) later.set(of, { back, drop });
     }
   }
 }
