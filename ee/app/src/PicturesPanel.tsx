@@ -39,6 +39,7 @@ import {
   toLookAt,
   looksRight,
   takeBack,
+  takeBackMine,
   takeBackOwn,
   unstableOf,
   verdictOf,
@@ -642,8 +643,10 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     return !!v && v.by === me() && v.run === props.run.id;
   };
   const me = () => signedIn(props.viewer)?.login ?? "";
+  /** Whether another person said the looks right that stands on `p`: that is not one's own to undo. */
+  const theirs = (p: Shown) => right(p) && verdictOf(props.state, props.run, p)?.by !== me();
   /** Those of the last looks right given that Undo can take back. */
-  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && (!g.rest || own(p)));
+  const standing = (g: NonNullable<ReturnType<typeof gave>>) => g.list.filter((p) => mine(p) && !theirs(p) && (!g.rest || own(p)));
   /** The last looks right given, when it was not on the picture shown: Undo then goes back to it. */
   const gaveElsewhere = () => {
     const g = gave();
@@ -667,10 +670,19 @@ function Review(props: { run: Run; state: Snapshot; viewer: Looker | undefined; 
     const { list, last } = toUndo();
     doneAll();
     if (g && last) {
-      show(g.pass, g.key);
+      // Not to one that is another person's by now.
+      const to = g.rest ? undefined : list.find((p) => p.key === g.key) ?? list[0];
+      if (to) show(changeOf(to.key) ? "changes" : "rest", to.key);
+      else show(g.pass, g.key);
       setGave(undefined);
     }
-    const all = await (last && g?.rest ? takeBackOwn(props.run, list, me()) : takeBack(props.state, props.run, list, me()));
+    // The last looks right is only one's own to undo, on all it was said of: on one that is another
+    // person's by now an older one of one's own may stand. Else Undo is of what the picture shows.
+    const take = () => {
+      if (!g || !last) return takeBack(props.state, props.run, list, me());
+      return g.rest ? takeBackOwn(props.run, list, me()) : takeBackMine(props.run, g.list, me());
+    };
+    const all = await take();
     const refused = all[0]?.error;
     if (refused && gone && last && g?.rest) keepUnheard({ ...origin, now: { step: "undone", refused: all } });
     // Refused, it stands again, so the next Undo is of all of it too.

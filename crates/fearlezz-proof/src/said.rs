@@ -52,6 +52,11 @@ pub struct Saying {
     /// varies by itself: refused when the picture is no such film, whose every looks right would go.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own: bool,
+    /// Whether it is the person's Undo of what they said last: on any picture everything of their own
+    /// goes ([`Mine`]), and nothing of anyone else. Sent with `own`, so a host that does not know it
+    /// refuses it, or on a film that varies by itself takes back only their own too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
 }
 
 /// What a page asks: `POST /api/v2/runs/<run>/said`.
@@ -120,8 +125,21 @@ pub struct Undone {
     pub by: String,
 }
 
-/// What sayings on one work come to: first every looks right on `withdrawn` and those `undone` go, then `verdicts`
-/// are kept.
+/// Everything a person said themselves of a picture, taken back by them: their verdicts on whatever it
+/// showed, their early yes on it and those of theirs that lean on it, so none of it comes back later.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Mine {
+    /// The check that took the picture.
+    pub check: String,
+    /// Its name in the look.
+    pub picture: String,
+    /// Whose it was.
+    pub by: String,
+}
+
+/// What sayings on one work come to: first every looks right on `withdrawn`, those `undone` and all
+/// of a person's own on `mine` go, then `verdicts` are kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Said {
@@ -134,6 +152,9 @@ pub struct Said {
     /// The verdicts a person took back of their own, with nothing else on those pictures.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undone: Vec<Undone>,
+    /// The pictures of which a person took back everything of their own, and nothing else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mine: Vec<Mine>,
     /// The notes the verdicts resolved, as they are now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resolved: Vec<Note>,
@@ -151,6 +172,9 @@ pub enum Taken {
     Back(Named),
     /// The person's own taken back, and nothing else.
     Own(Undone),
+    /// Everything of the person's own on the picture taken back, also what they said of it before in
+    /// the same ask.
+    Mine(Mine),
 }
 
 impl Said {
@@ -161,6 +185,7 @@ impl Said {
         let mut verdicts = BTreeMap::new();
         let mut withdrawn = BTreeSet::new();
         let mut undone = Vec::new();
+        let mut mine = BTreeSet::new();
         let mut resolved = Vec::new();
         let mut narrowed = BTreeSet::new();
         for one in taken {
@@ -172,6 +197,15 @@ impl Said {
                 }
                 Taken::Own(own) => {
                     undone.push(own);
+                    continue;
+                }
+                Taken::Mine(own) => {
+                    // One ask is one person's, so what it said of the picture is theirs.
+                    verdicts.remove(&Named {
+                        check: own.check.clone(),
+                        picture: own.picture.clone(),
+                    });
+                    mine.insert(own);
                     continue;
                 }
                 Taken::Right(verdict) => verdict,
@@ -201,6 +235,7 @@ impl Said {
             verdicts: verdicts.into_values().collect(),
             withdrawn: withdrawn.into_iter().collect(),
             undone,
+            mine: mine.into_iter().collect(),
             resolved,
             narrowed: open
                 .into_iter()
@@ -211,14 +246,17 @@ impl Said {
 
     /// Whether nothing came of it.
     pub fn is_empty(&self) -> bool {
-        self.verdicts.is_empty() && self.withdrawn.is_empty() && self.undone.is_empty()
+        self.verdicts.is_empty()
+            && self.withdrawn.is_empty()
+            && self.undone.is_empty()
+            && self.mine.is_empty()
     }
 
     /// What pages hear of it. One saying alone is the event a page opened before asks held several
     /// knows too.
     pub fn change(mut self) -> WorkChange {
         match (self.verdicts.len(), self.withdrawn.len()) {
-            _ if !self.undone.is_empty() => WorkChange::Said(self),
+            _ if !self.undone.is_empty() || !self.mine.is_empty() => WorkChange::Said(self),
             (1, 0) => WorkChange::Verdict {
                 verdict: self.verdicts.remove(0),
                 resolved: self.resolved,
