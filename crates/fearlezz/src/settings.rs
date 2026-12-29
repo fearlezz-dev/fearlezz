@@ -199,7 +199,7 @@ impl Shipped {
                     .filter_map(|agent| hooks_file(agent).map(|file| (agent, file)))
                     .map(|(agent, file)| {
                         let hooks: Table = serde_json::from_value(agent.settings())?;
-                        json_file(root, file, &hooks, false, &[], layout.clone())
+                        json_file(root, file, &hooks, Some(agent), false, &[], layout.clone())
                     })
                     .collect::<Result<_>>()?
             }
@@ -578,7 +578,10 @@ impl Settings {
                     .filter(|keys| given(&table, keys))
                     .collect();
                 let layout = self.layout(root)?;
-                vec![json_file(root, &path, &table, comments, &owned, layout)?]
+                let agent = (tool == Tool::Claude).then_some(Agent::Claude);
+                vec![json_file(
+                    root, &path, &table, agent, comments, &owned, layout,
+                )?]
             }
             Write::Whole => {
                 let ext = Path::new(&path)
@@ -1185,12 +1188,14 @@ fn merge_toml(into: &mut toml_edit::Table, from: &toml_edit::Table) {
 /// A JSON file with the settings merged in; other keys stay. With `comments`, the file may
 /// hold comments and trailing commas (tsconfig.json does); they do not survive the rewrite.
 /// Each of `owned`, a path of keys, is written whole from the settings, so a key there that
-/// they no longer name goes. A file that indents already keeps its indentation, so the
+/// they no longer name goes. In the file of an `agent`'s hooks, the project's own hooks stay
+/// beside Fearlezz's. A file that indents already keeps its indentation, so the
 /// project's formatter agrees with the rewrite.
 fn json_file(
     root: &Path,
     path: &str,
     table: &Table,
+    agent: Option<Agent>,
     comments: bool,
     owned: &[&[&str]],
     mut layout: Layout,
@@ -1212,7 +1217,11 @@ fn json_file(
             }
         }
     }
-    merge_json(&mut doc, serde_json::to_value(table)?);
+    let mut wanted = serde_json::to_value(table)?;
+    if let Some(agent) = agent {
+        agent.keep_project_hooks(&doc, &mut wanted);
+    }
+    merge_json(&mut doc, wanted);
     if let Some(own) = text.as_deref().and_then(json_indent) {
         own.clone_into(&mut layout.indent);
     }

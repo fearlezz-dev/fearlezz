@@ -280,6 +280,265 @@ fn removed_hooks_are_drift_the_settings_check_finds() {
     );
 }
 
+/// A project that gives `agent` its proof hooks and has `existing` as its hooks file.
+fn with_hooks_file(agent: &str, path: &str, existing: &serde_json::Value) -> Repo {
+    let repo = repo(&format!(
+        "{CONFIG}\n[settings.hooks]\nagents = [\"{agent}\"]\n"
+    ));
+    repo.write(path, &format!("{existing:#}\n"));
+    repo
+}
+
+/// The JSON file `path` after a sync, which a second sync must leave byte for byte alone and
+/// the settings check must take. The home folder is a temporary one too.
+fn synced(repo: &Repo, path: &str) -> serde_json::Value {
+    let home = [("HOME", repo.cache.to_str().unwrap())];
+    let sync = || {
+        let out = repo.fz_env(&["setup", "sync"], &home);
+        assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+        std::fs::read_to_string(repo.path(path)).unwrap()
+    };
+    let text = sync();
+    assert_eq!(text, sync(), "a second sync changes nothing");
+    let check = repo.fz_env(&["run", "settings"], &home);
+    assert!(check.ok, "{}\n{}", check.stdout, check.stderr);
+    serde_json::from_str(&text).unwrap()
+}
+
+/// What a fresh project gets for `event`, one entry of its list.
+fn own_entry(agent: &str, path: &str, event: &str) -> serde_json::Value {
+    let fresh = with_hooks_file(agent, path, &serde_json::json!({}));
+    let written = synced(&fresh, path);
+    let entries = written["hooks"][event].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{written}");
+    entries[0].clone()
+}
+
+/// A hook of the project's own, in the shape Claude Code and Codex read.
+fn project_hook(matcher: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "matcher": matcher,
+        "hooks": [{ "type": "command", "command": format!("true {name}"), "timeout": 5 }],
+    })
+}
+
+const CLAUDE: &str = ".claude/settings.json";
+
+#[test]
+fn a_projects_own_hooks_on_the_same_events_stay_in_their_order() {
+    for (agent, path) in [("claude", CLAUDE), ("codex", ".codex/hooks.json")] {
+        for event in ["SessionStart", "PreToolUse", "PostToolUse", "Stop"] {
+            let first = project_hook("Bash", "first");
+            let second = project_hook("Edit", "second");
+            let repo = with_hooks_file(
+                agent,
+                path,
+                &serde_json::json!({ "hooks": {
+                    event: [first, second],
+                    "Notification": [project_hook("", "other")],
+                }}),
+            );
+            let written = synced(&repo, path);
+            assert_eq!(
+                written["hooks"][event],
+                serde_json::json!([first, second, own_entry(agent, path, event)]),
+                "{agent} {event}"
+            );
+            assert_eq!(
+                written["hooks"]["Notification"],
+                serde_json::json!([project_hook("", "other")]),
+                "{agent}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_projects_own_cursor_hooks_on_the_same_events_stay_in_their_order() {
+    let path = ".cursor/hooks.json";
+    for event in ["sessionStart", "beforeShellExecution", "stop"] {
+        let first = serde_json::json!({ "command": "true first", "timeout": 5 });
+        let second = serde_json::json!({ "command": "true second" });
+        let repo = with_hooks_file(
+            "cursor",
+            path,
+            &serde_json::json!({ "version": 1, "hooks": { event: [first, second] } }),
+        );
+        assert_eq!(
+            synced(&repo, path)["hooks"][event],
+            serde_json::json!([first, second, own_entry("cursor", path, event)]),
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn a_projects_hooks_around_fearlezzs_keep_their_places() {
+    let own = own_entry("claude", CLAUDE, "Stop");
+    let before = project_hook("", "before");
+    let after = project_hook("", "after");
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "Stop": [before, own, after] } }),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["Stop"],
+        serde_json::json!([before, own, after])
+    );
+}
+
+/// A person may add their hook to the group Fearlezz wrote, beside its own.
+#[test]
+fn a_projects_hook_in_fearlezzs_own_group_stays_there() {
+    let own = own_entry("claude", CLAUDE, "PreToolUse");
+    let theirs = serde_json::json!({ "type": "command", "command": "true theirs" });
+    let mut shared = own.clone();
+    shared["hooks"] = serde_json::json!([theirs, own["hooks"][0]]);
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "PreToolUse": [shared] } }),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["PreToolUse"],
+        serde_json::json!([shared])
+    );
+}
+
+/// Moved to a matcher that never sees a shell command, Fearlezz's hook would do nothing.
+#[test]
+fn fearlezzs_hook_leaves_a_group_that_would_not_run_it() {
+    let own = own_entry("claude", CLAUDE, "PreToolUse");
+    let theirs = project_hook("Edit", "theirs");
+    let mut shared = theirs.clone();
+    shared["hooks"] = serde_json::json!([own["hooks"][0], theirs["hooks"][0]]);
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "PreToolUse": [shared] } }),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["PreToolUse"],
+        serde_json::json!([theirs, own])
+    );
+}
+
+/// What an older Fearlezz wrote, what someone changed on it and a second copy all become the
+/// one hook of this version, in the place of the first.
+#[test]
+fn older_changed_and_doubled_hooks_of_fearlezz_become_one() {
+    let theirs = project_hook("", "theirs");
+    let group = |command: &str| {
+        serde_json::json!({
+            "hooks": [{ "type": "command", "command": command, "timeout": 1 }],
+        })
+    };
+    for (event, name) in [("SessionStart", "session-start"), ("Stop", "stop")] {
+        let own = own_entry("claude", CLAUDE, event);
+        let older = group(&format!("fearlezz setup hook claude {name} || true"));
+        let repo = with_hooks_file(
+            "claude",
+            CLAUDE,
+            &serde_json::json!({ "hooks": { event: [older, theirs, own, older] } }),
+        );
+        assert_eq!(
+            synced(&repo, CLAUDE)["hooks"][event],
+            serde_json::json!([own, theirs]),
+            "{event}"
+        );
+    }
+    let own = own_entry("claude", CLAUDE, "SessionStart");
+    let reworded = group(
+        "fearlezz setup hook claude session-start || printf '%s\\n' '{\"told\":\"older words\"}'",
+    );
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "SessionStart": [reworded, theirs] } }),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["SessionStart"],
+        serde_json::json!([own, theirs])
+    );
+}
+
+/// Fearlezz cannot tell whose a command is that only holds its own, so it takes it for the
+/// project's.
+#[test]
+fn a_command_that_does_more_than_fearlezzs_hook_is_the_projects() {
+    let own = own_entry("claude", CLAUDE, "Stop");
+    let theirs: Vec<serde_json::Value> = [
+        "fearlezz setup hook claude stop && true theirs",
+        "fearlezz setup hook claude stop || true; true theirs",
+        "true theirs; fearlezz setup hook claude stop || true",
+        "fearlezz setup hook claude stop || printf '%s\\n' 'a'; true 'b'",
+        "fearlezz setup hook codex stop || true",
+    ]
+    .iter()
+    .map(|command| serde_json::json!({ "hooks": [{ "type": "command", "command": command }] }))
+    .collect();
+    let repo = with_hooks_file(
+        "claude",
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "Stop": theirs } }),
+    );
+    let mut all = theirs;
+    all.push(own);
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["Stop"],
+        serde_json::json!(all)
+    );
+}
+
+#[test]
+fn a_projects_own_hook_never_hides_that_fearlezzs_is_missing_or_changed() {
+    let theirs = project_hook("Bash", "theirs");
+    let own = own_entry("claude", CLAUDE, "PreToolUse");
+    let mut slowed = own.clone();
+    slowed["hooks"][0]["timeout"] = serde_json::json!(1);
+    let mut elsewhere = own.clone();
+    elsewhere["matcher"] = serde_json::json!("Edit");
+    for drifted in [
+        serde_json::json!([theirs]),
+        serde_json::json!([theirs, slowed]),
+        serde_json::json!([theirs, elsewhere]),
+        serde_json::json!([theirs, own, own]),
+    ] {
+        let repo = with_hooks_file("claude", CLAUDE, &serde_json::json!({}));
+        let mut settings = synced(&repo, CLAUDE);
+        repo.commit("hooks");
+        settings["hooks"]["PreToolUse"] = drifted.clone();
+        repo.write(CLAUDE, &format!("{settings:#}\n"));
+        let home = [("HOME", repo.cache.to_str().unwrap())];
+        let out = repo.fz_env(&["run", "settings"], &home);
+        assert!(!out.ok, "{drifted}\n{}", out.stdout);
+        assert!(out.stdout.contains(CLAUDE), "{}", out.stdout);
+        assert_eq!(
+            synced(&repo, CLAUDE)["hooks"]["PreToolUse"],
+            serde_json::json!([theirs, own]),
+            "{drifted}"
+        );
+    }
+}
+
+/// `[settings.claude.hooks]` names an event's whole list, as every list there does.
+#[test]
+fn a_hook_list_the_config_names_is_written_as_it_says() {
+    let repo = repo(&format!(
+        "{CONFIG}\n[settings.hooks]\nagents = [\"claude\"]\n\n\
+         [[settings.claude.hooks.Stop]]\nhooks = [{{ type = \"command\", command = \"true config\" }}]\n"
+    ));
+    repo.write(
+        CLAUDE,
+        &serde_json::json!({ "hooks": { "Stop": [project_hook("", "file")] } }).to_string(),
+    );
+    assert_eq!(
+        synced(&repo, CLAUDE)["hooks"]["Stop"],
+        serde_json::json!([{ "hooks": [{ "type": "command", "command": "true config" }] }])
+    );
+}
+
 // At the start of a session
 
 #[test]

@@ -29,7 +29,7 @@ Pieces carry tool settings (lint levels, analyzer rules, agent permissions) unde
 unwrap_used = "warn"       # tools: cargo-lints, dart-analysis, claude
 ```
 
-`fearlezz setup sync` also writes the proof hooks: into `.claude/settings.json` for Claude Code, and into `.codex/hooks.json` and `.cursor/hooks.json` when the project has those folders. `[settings.hooks]` narrows it: `agents = ["claude", "cursor"]` writes those, `agents = []` none.
+`fearlezz setup sync` also writes the proof hooks: into `.claude/settings.json` for Claude Code, and into `.codex/hooks.json` and `.cursor/hooks.json` when the project has those folders. `[settings.hooks]` narrows it: `agents = ["claude", "cursor"]` writes those, `agents = []` none. The project's own hooks in those files stay, in their order, also on the events Fearlezz uses: a sync only puts back its own entry, one whose command does nothing but call `fearlezz setup hook` as Fearlezz wrote it. A command that does more counts as the project's, so Fearlezz's stands beside it. Only an event's list the config names itself (`[settings.claude.hooks]`) is written as the config says.
 
 `fearlezz setup sync` also writes the agent skill, from the Fearlezz binary, into `.claude/skills/fearlezz/` and `.agents/skills/fearlezz/`, so it always matches the installed version. Commit both. `[settings.skill]` narrows it: `agents = ["claude"]` writes one copy, `agents = []` none.
 
