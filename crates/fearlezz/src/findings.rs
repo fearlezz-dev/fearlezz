@@ -738,11 +738,13 @@ fn is_crate(id: &str, name: &str, version: &str) -> bool {
 }
 
 /// The crate and version whose build script cargo's `error` is about: it exited badly, logged an
-/// error itself (`cargo::error`), or printed what cargo cannot read.
+/// error itself (`cargo::error`), or printed what cargo does not take, at all or for the oldest Rust
+/// the crate builds with.
 fn failed_script(error: &str) -> Option<(&str, &str)> {
     let quoted = error
         .strip_prefix("failed to run custom build command for `")
-        .or_else(|| Some(error.split_once(" build script of `")?.1));
+        .or_else(|| Some(error.split_once(" build script of `")?.1))
+        .or_else(|| Some(error.split_once(" minimum supported Rust version of `")?.1));
     let Some(named) = quoted else {
         return error.split_once(": ")?.0.split_once('@');
     };

@@ -711,6 +711,20 @@ fn an_old_lint_never_hides_a_build_script_that_failed() {
             out.stdout
         );
     }
+    // Cargo refuses the new syntax for a crate that says it builds with an older Rust.
+    let repo = beside_an_old_lint("fn main() {\n    println!(\"cargo::rerun-if-changed=x\");\n}\n");
+    let manifest = std::fs::read_to_string(repo.path("gen/Cargo.toml")).unwrap();
+    repo.write(
+        "gen/Cargo.toml",
+        &format!("{manifest}rust-version = \"1.70\"\n"),
+    );
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("the build script of gen v0.1.0 failed"),
+        "{}",
+        out.stdout
+    );
     // Its words are cargo's own only where cargo says them itself.
     let words = "fn main() {\n    let words = \"error: failed to run custom build command for `gen v0.1.0`\";\n    eprintln!(\"{words}\");\n    println!(\"{words}\");\n    println!(\"cargo:warning={words}\");\n}\n";
     let out = beside_an_old_lint(words).fz(&["run", "lint"]);
