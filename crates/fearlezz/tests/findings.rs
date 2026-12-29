@@ -1167,6 +1167,109 @@ fn commands_joined_before_the_linter_leave_its_old_findings_passing() {
     assert!(!joined("true && false", "sarif").ok);
 }
 
+/// A plain `|| exit 1` at the end only hands a failure on, so it hides no more than its absence.
+#[test]
+fn an_exit_after_joined_commands_never_hides_one_that_did_not_run_or_failed() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        // The linter's old finding keeps the other from running.
+        "lint && touch ran || exit 1".to_string(),
+        format!("lint {out} && touch ran || exit 1"),
+        format!("lint {out} && touch ran || exit"),
+        format!("lint {out} && touch ran || exit $?"),
+        format!("lint {out} && touch ran ||\n  # or else\n  exit 1;"),
+        format!("lint {out} && touch ran && echo ok || exit 1"),
+        format!("lint {out} && touch ran || exit 1 && echo ok"),
+        format!("(cd sub && lint {out} && touch ran || exit 1)"),
+        format!("lint {out} && {{ touch ran && touch more; }} || exit 1"),
+        format!("warn {out} && {{ lint {out} && touch ran; }} || exit 1"),
+        format!("warn {out} && {{ lint {out} && touch ran || exit 1; }}"),
+        // It ran, and it is what failed.
+        "warn && false || exit 1".to_string(),
+        format!("warn {out} && false || exit 1"),
+        format!("warn {out} && sh -c 'exit 2' || exit 1"),
+    ] {
+        let out = joined(&run, "sarif");
+        if out.ok || !out.stdout.contains("a check of its own") {
+            wrong.push(format!("{run}\n{}", out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_exit_after_the_linter_leaves_its_old_findings_passing() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        "lint || exit 1".to_string(),
+        "cd sub && lint || exit 1".to_string(),
+        format!("cd sub && lint {out} || exit 1"),
+        format!("(cd sub && lint {out} || exit $?)"),
+        format!("warn {out} && lint {out} || exit 1"),
+        format!("lint {out} && echo 'no problems' || exit 1"),
+        format!("lint {out} || exit 1 && echo ok"),
+        format!("echo 'a && b || exit 1' >&2 && lint {out} || exit 1"),
+        // Nothing failed.
+        format!("warn {out} && touch ran || exit 1"),
+        // Another command stands in, and what it says counts.
+        format!("test -e none && touch ran || lint {out}"),
+        format!("lint {out} && touch ran || true"),
+        format!("lint {out} && touch ran || exit 0"),
+    ] {
+        let out = joined(&run, "sarif");
+        if !out.ok {
+            wrong.push(format!("{run}\n{}{}", out.stdout, out.stderr));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An older Fearlezz passed a joined command that never ran before an `|| exit 1`, so only a pass
+/// of such a check that ended badly runs once more.
+#[test]
+fn a_stored_pass_that_may_hide_a_command_before_an_exit_runs_once_more() {
+    let before = |result: &mut serde_json::Value| {
+        result["outcome"] = "passed".into();
+        result["readers"] = 4.into();
+        result.as_object_mut().unwrap().remove("why");
+        assert_eq!(result["joined_judged"], true);
+    };
+    let repo = joining("lint && touch ran || exit 1", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // One that passes again is kept from then on.
+    let repo = joining("cd sub && lint || exit 1", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    for run in [
+        // It ended well.
+        "warn && test -e src/a.txt || exit 1",
+        // Judged as before: no exit after it, or nothing joined before that.
+        "cd sub && lint",
+        "lint || exit 1",
+    ] {
+        let repo = joining(run, "yamllint");
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, before);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{run}\n{}", out.stdout);
+    }
+}
+
 #[test]
 fn a_failed_test_beside_findings_is_told_by_the_runners_own_exit() {
     for code in [1, 100] {

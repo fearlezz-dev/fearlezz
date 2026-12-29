@@ -672,7 +672,8 @@ impl Kept {
     /// Nor did it know when findings hid a joined command that never ran, or a recording that
     /// failed, so of a check that joins commands or records and ended badly only a pass that says
     /// so stands ([`proof::exit_judged`]). Nor when an old lint hid a build script of cargo's that
-    /// failed, which the readers tell for a check of cargo's findings that ended badly.
+    /// failed, or a joined command before an `|| exit 1`, which the readers tell for a check that
+    /// ended badly.
     fn stands(&self, ctx: &Ctx, check: &config::Check, pass: &proof::Check) -> bool {
         let takes_pictures = || {
             ctx.config.takes_pictures(check)

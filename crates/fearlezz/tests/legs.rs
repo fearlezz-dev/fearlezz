@@ -1182,6 +1182,24 @@ fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_mo
     for run in [reports, "cd ui && test -e app.rs"] {
         assert_eq!(plan(run, &judged_before), ["linux", "mac"], "{run}");
     }
+
+    // One before Fearlezz read an `|| exit 1` after them did not say so either.
+    let before_exit = |p: &mut Value| {
+        ui(p).as_object_mut().unwrap().remove("joined_judged");
+        ui(p)["readers"] = 4.into();
+    };
+    let reports_then = "{ echo 'ui/app.rs:1:1: [warning] old (r)'; false; }";
+    let exits = format!("cd ui && {reports_then} || exit 1");
+    assert_eq!(plan(&exits, &|_| ()), ["linux", "mac"]);
+    assert_eq!(plan(&exits, &before_exit), ["linux", "mac", "mac/ui"]);
+    // In a group it did, of the whole group.
+    let group = format!("cd ui && {{ test -e app.rs && {reports_then} || exit 1; }}");
+    assert_eq!(plan(&group, &|_| ()), ["linux", "mac"]);
+    let older = |p: &mut Value| ui(p)["readers"] = 4.into();
+    assert_eq!(plan(&group, &older), ["linux", "mac", "mac/ui"]);
+    for run in [reports, "cd ui && test -e app.rs || exit 1"] {
+        assert_eq!(plan(run, &before_exit), ["linux", "mac"], "{run}");
+    }
 }
 
 /// An older Fearlezz passed a build script that failed beside an old lint: only a pass of cargo's
@@ -1218,7 +1236,7 @@ fn a_pass_of_the_base_that_may_hide_a_failed_build_script_runs_once_more() {
         assert_eq!(planned(&repo), ["linux", "mac"], "{run}");
         edit_base(&repo, |p| {
             assert_eq!(ui(p)["outcome"], "passed", "{run}");
-            assert_eq!(ui(p)["readers"], 4, "{run}");
+            assert_eq!(ui(p)["readers"], 5, "{run}");
             ui(p)["readers"] = 3.into();
         });
         assert_eq!(planned(&repo).contains(&"mac/ui".into()), again, "{run}");
