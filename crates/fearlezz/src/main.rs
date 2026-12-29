@@ -661,8 +661,9 @@ impl Kept {
     }
 
     /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings,
-    /// picture lines, JUnit or coverage reports could not be read, so of a check that has any
-    /// only a pass that says they were read, and of one whose tool always leaves a findings
+    /// picture lines, JUnit or coverage reports could not be read, or whose JUnit report hid a
+    /// failure behind a printed test case, so of a check that has any only a pass that says they
+    /// were read as now, and of one whose tool always leaves a findings
     /// report only a pass that says it did. The key does not tell, since a verdict on a picture
     /// holds by it.
     /// What takes pictures is told by the config, by its command and by what either proof shows;
@@ -682,11 +683,11 @@ impl Kept {
                 || self.base.as_ref().is_some_and(|b| b.shows(&check.id))
                 || self.earlier.as_ref().is_some_and(|e| e.shows(&check.id))
         };
-        let tests = pass.readers.is_some_and(|by| by >= read::READERS);
+        let tests = pass.readers.unwrap_or(0) >= check.needs_reader();
         let reported = pass.report_left == Some(true) || !check.always_reports();
         proof::exit_judged(check, pass)
             && reported
-            && (tests || !check.reads_test_reports())
+            && tests
             && (pass.proofs_read.is_some() || check.findings.is_none() && !takes_pictures())
     }
 
