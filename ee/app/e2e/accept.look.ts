@@ -151,6 +151,27 @@ test("a held Enter on the work's page asks and never confirms, and a new press d
   await expect.poll(() => accepted).toEqual([ACCEPT]);
 });
 
+test("while the work page asks, the foot says Esc cancels, until the question ends", async ({ page, isMobile }) => {
+  const { review, now, ask, confirm } = await asking(page);
+  const foot = page.locator(".bp-shell-keys");
+  const usual = ["S share", "/ jump or run", "Esc overview"];
+  const asked = ["S share", "/ jump or run", "Esc cancel"];
+  await expect(foot).toBeVisible({ visible: !isMobile });
+  await expect(foot.locator("span")).toHaveText(usual);
+  await ask.click();
+  await expect(confirm).toHaveCount(1);
+  await expect(foot.locator("span")).toHaveText(asked);
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(foot.locator("span")).toHaveText(usual);
+  await ask.click();
+  await expect(foot.locator("span")).toHaveText(asked);
+  // Other weakenings end the question by themselves.
+  now({ weakened: review.weakened.slice(0, 1) });
+  await expect(confirm).toHaveCount(0);
+  await expect(foot.locator("span")).toHaveText(usual);
+});
+
 test("the palette over the work page's question has the keys, and the question stays", async ({ page }) => {
   const { accepted, ask, confirm, yes } = await asking(page);
   await ask.click();

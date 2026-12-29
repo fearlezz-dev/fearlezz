@@ -759,6 +759,41 @@ test("an accept the host refuses says why, and the work still waits", async ({ p
   await expect(admin.locator("[data-admin-accept]")).toBeEnabled();
 });
 
+test("while asked to accept, the foot says Esc cancels and leaves A out, however it is asked and ends", async ({ page, isMobile }) => {
+  const { full, told, back, confirm, admin } = await asking(page, undefined, 2);
+  const foot = page.locator(".bp-shell-keys");
+  const usual = ["1 to 6 jump to a section", "R check again", "A accept", "/ jump or run", "Esc overview"];
+  const asked = ["1 to 6 jump to a section", "R check again", "/ jump or run", "Esc cancel"];
+  await expect(foot).toBeVisible({ visible: !isMobile });
+  await expect(foot.locator("span")).toHaveText(usual);
+  await page.keyboard.press("a");
+  await expect(confirm).toHaveCount(1);
+  await expect(foot.locator("span")).toHaveText(asked);
+  // The palette over it takes Esc first, and leaves the question as it was.
+  await page.keyboard.press("/");
+  await expect(page.getByRole("dialog", { name: "Jump or run" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Jump or run" })).toHaveCount(0);
+  await expect(foot.locator("span")).toHaveText(asked);
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(foot.locator("span")).toHaveText(usual);
+  // Asked of the second work, A still asks of the first instead.
+  const rows = admin.locator("[data-weaker-work]");
+  await rows.nth(1).getByRole("button", { name: "Accept" }).click();
+  await expect(rows.nth(1).locator("[data-accept-confirm]")).toHaveCount(1);
+  await expect(foot.locator("span")).toHaveText(asked);
+  await page.keyboard.press("a");
+  await expect(rows.nth(0).locator("[data-accept-confirm]")).toHaveCount(1);
+  await expect(confirm).toHaveCount(1);
+  await expect(foot.locator("span")).toHaveText(asked);
+  // A newer proof ends the question by itself.
+  await told({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, run: `${w.run}-newer` })) } });
+  await back();
+  await expect(confirm).toHaveCount(0);
+  await expect(foot.locator("span")).toHaveText(usual);
+});
+
 // Enter is of whatever holds the focus: beside the question it does what it does there.
 test("while asked to accept, Enter on another button presses that one and accepts nothing", async ({ page }) => {
   const { accepted, confirm, admin } = await asking(page);

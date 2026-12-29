@@ -7,6 +7,7 @@
 
 import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, mergeProps, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+import { questionOpen } from "./AcceptQuestion";
 import { agoShort, span } from "./admin";
 import { failedOf } from "./failed";
 import { Failures } from "./Failures";
@@ -142,7 +143,7 @@ export function App(props: { shared?: string | undefined }) {
   };
 
   return (
-    <Frame page="repository" shared={!!props.shared} live={status() === "connecting" ? undefined : status() === "live"} keys={keys()}>
+    <Frame page="repository" shared={!!props.shared} live={status() === "connecting" ? undefined : status() === "live"} keys={keys()} esc={questionOpen() ? "cancel" : undefined}>
       <Switch>
         <Match when={status() === "gone"}>
           <div class="wk-alone" data-gone>

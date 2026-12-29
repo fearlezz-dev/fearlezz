@@ -3,12 +3,17 @@
 // accepts, by a click or by Enter while it has the focus; Esc or Enter on Cancel takes it back. Whoever
 // shows it keeps what was shown when it was asked, and ends it once that is no longer shown.
 
-import { For, Show, onCleanup, onMount } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { bare } from "./admin";
 import { Button } from "./parts/Button";
 import type { Weakening } from "./proof";
 import { dialogOpen, paletteOpen } from "./shell/Palette";
 import "./accept.css";
+
+const [open, setOpen] = createSignal(false);
+
+/** Whether the question is open on the page, which then has Esc: for the keys along its foot. */
+export const questionOpen = open;
 
 /** What answers Enter by itself when it has the focus. */
 const CONTROL = "a[href], button, input, textarea, select, summary, [contenteditable]";
@@ -51,7 +56,11 @@ export function AcceptQuestion(props: { class: string; ask: string; parts?: read
       else if (control?.matches("[data-accept-yes]")) props.onAccept();
     };
     document.addEventListener("keydown", keys, true);
-    onCleanup(() => document.removeEventListener("keydown", keys, true));
+    setOpen(true);
+    onCleanup(() => {
+      document.removeEventListener("keydown", keys, true);
+      setOpen(false);
+    });
   });
   return (
     <div

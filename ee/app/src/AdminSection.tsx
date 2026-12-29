@@ -103,13 +103,14 @@ const ROLES: {
   { role: "read", github: "read", here: "look only" },
 ];
 
-/** The keys the section answers while it has rows to act on, for the page's foot. */
-export function adminKeys(admin: Admin | undefined): [string, string][] {
+/** The keys the section answers while it has rows to act on, for the page's foot. While it is
+ * `asking` to accept, A only asks, so beside that question it is not named: it would read as the yes. */
+export function adminKeys(admin: Admin | undefined, asking: boolean): [string, string][] {
   if (!admin) return [];
   const keys: [string, string][] = [];
   if (admin.stuck.length && !cannot(admin.role, "write"))
     keys.push(["R", "check again"]);
-  if (admin.weaker[0]?.run && !cannot(admin.role, "admin"))
+  if (!asking && admin.weaker[0]?.run && !cannot(admin.role, "admin"))
     keys.push(["A", "accept"]);
   return keys;
 }

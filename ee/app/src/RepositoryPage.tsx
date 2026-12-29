@@ -12,6 +12,7 @@ import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
+import { questionOpen } from "./AcceptQuestion";
 import { AdminSection, adminKeys } from "./AdminSection";
 import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
@@ -129,7 +130,8 @@ export function RepositoryPage(props: { repository: string }) {
     <Frame
       page="repository"
       live={status() === "connecting" ? undefined : status() === "live"}
-      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(admin())] : []}
+      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(admin(), questionOpen())] : []}
+      esc={questionOpen() ? "cancel" : undefined}
       head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={sectioned()} />}
     >
       <Switch>
