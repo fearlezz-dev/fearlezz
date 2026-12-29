@@ -844,9 +844,10 @@ fn a_copy_that_proves_less_takes_no_code_over() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A copy that measured its project before keeps it by its own bar, whatever the root's inputs say.
+/// A copy that measured its project before keeps it, however else it is tuned, unless its target
+/// is lower than that of the root, which measured the project too and no longer does.
 #[test]
-fn a_copy_that_already_measured_its_code_keeps_it() {
+fn a_copy_that_already_measured_its_code_keeps_it_unless_by_a_lower_target() {
     let config = |inputs: &str, own: &str| {
         format!(
             "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
@@ -855,12 +856,45 @@ fn a_copy_that_already_measured_its_code_keeps_it() {
     };
     let all = "inputs = [\"**/*.rs\"]\n";
     let src = "inputs = [\"src/**\"]\n";
-    let off = "coverage = false\n";
+    let target = |share: u8| format!("coverage = {{ read = \"lcov\", target = {share} }}\n");
     let gone = "weakens tests/ee: it no longer measures coverage";
     let lost = "weakens tests: its coverage no longer counts ee/c.rs";
-    for (inputs, own, expected) in [("", "", &[][..]), (src, "", &[]), (src, off, &[lost, gone])] {
+    let mut wrong = Vec::new();
+    for (what, was, inputs, own, expected) in [
+        (
+            "the root reads all",
+            String::new(),
+            "",
+            String::new(),
+            &[][..],
+        ),
+        ("an equal target", String::new(), src, String::new(), &[]),
+        ("a higher target", target(90), src, target(90), &[]),
+        ("a lower target", target(10), src, target(10), &[lost]),
+        (
+            "a lower one, root unchanged",
+            target(10),
+            all,
+            target(10),
+            &[],
+        ),
+        (
+            "a lower one, root reads all",
+            target(10),
+            "",
+            target(10),
+            &[],
+        ),
+        (
+            "no coverage any more",
+            String::new(),
+            src,
+            "coverage = false\n".into(),
+            &[lost, gone],
+        ),
+    ] {
         let repo = Repo::new(
-            &config(all, ""),
+            &config(all, &was),
             &[
                 ("Cargo.toml", "[workspace]\n"),
                 ("src/a.rs", "one\n"),
@@ -869,13 +903,17 @@ fn a_copy_that_already_measured_its_code_keeps_it() {
             ],
         );
         repo.branch("feat/x");
-        repo.write("fearlezz.toml", &config(inputs, own));
+        repo.write("src/a.rs", "one\ntwo\n");
+        repo.write("fearlezz.toml", &config(inputs, &own));
         repo.commit("inputs");
         let out = repo.fz(&["run", "--ci"]).stdout;
         let mut found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
         found.sort_by_key(|l| l.contains("tests/ee"));
-        assert_eq!(found, expected, "{inputs}{own}");
+        if found != expected {
+            wrong.push(format!("{what}: {found:?}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

@@ -685,15 +685,20 @@ fn lost_code(
         .filter(|c| copied.is_some() && head.copied_from(c) == copied)
         .filter(|c| h.is_none_or(|h| h.id != c.id))
         .collect();
-    // A check may measure code beside its folder, but not in a project another copy runs.
+    // A check may measure code beside its folder, but not in a project that only now has a copy of
+    // its own to run it.
+    let nested = base.nested_copies(b);
     let itself = |h: &config::Check, file: &str| {
-        let below = |dir: &str| Path::new(file).starts_with(dir);
-        counts(h, file) && !(reads_all(h) && head.nested_copies(h).into_iter().any(below))
+        let split_off = |dir: &&str| !nested.contains(dir) && Path::new(file).starts_with(dir);
+        counts(h, file) && !(reads_all(h) && head.nested_copies(h).iter().any(split_off))
     };
-    // A copy that measured the file before is compared with itself, by its own bar.
+    // A copy that measured the file before is compared with itself, and only its target with
+    // that of the check that measured it too.
+    let target = |c: &config::Check| c.coverage.as_ref().map(|by| by.target);
     let before = |c: &config::Check, file: &str| {
         let was = base.checks.iter().find(|was| was.id == c.id);
         was.is_some_and(|was| measures(base, was, file) && !was.is_test(file))
+            && target(c) >= target(b)
     };
     let still = |file: &str| {
         h.is_some_and(|h| itself(h, file))
