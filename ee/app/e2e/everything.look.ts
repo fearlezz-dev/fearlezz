@@ -112,6 +112,13 @@ for (const noted of [false, true]) {
     await onScreen(page);
     await ask(page, isMobile);
     await expect(page.locator("[data-everything-count]")).toHaveText("1 picture on 1 screen");
+    // Its note is not settled by this, so the panel says that the review still waits for it.
+    const out = page.locator(panel).getByRole("list");
+    const waits = "1 film that varies by itself has an open note: the review waits until it is resolved";
+    if (noted) {
+      await expect(out).toHaveText(waits);
+      await expect(page.locator(panel), "a screen reader hears it too").toHaveAccessibleDescription(new RegExp(waits));
+    } else await expect(out).toHaveCount(0);
     await page.locator("[data-everything-say]").click();
     await expect.poll(() => sent.map((s) => [s.said.map((x) => x.picture), !!s.rest])).toEqual([[[still], true]]);
   });
@@ -265,6 +272,92 @@ test("U after a single looks right is of that one, not of everything else", asyn
   await expect(page.locator(right)).toHaveCount(8);
   await expect.poll(() => sent.at(-1)!.said.map((s) => s.say)).toEqual(["take_back"]);
   expect(sent.at(-1)!.rest).toBeFalsy();
+});
+
+test("Undo once the panel is closed is of everything else, never of what a colleague said of the picture shown", async ({ page, isMobile }) => {
+  const sent = asks(page);
+  const live = structuredClone(MANY.live as Snapshot);
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.look)!;
+  check.look!.items = check.look!.items.slice(0, 8);
+  const [theirs, ...others] = check.look!.items.map((p) => p.name);
+  live.verdicts = [{ check: check.id, picture: theirs!, key: check.keys![theirs!]!, by: "bo", at: 1, run: run.id, head: run.head }];
+  await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot" } });
+  await pick(page, `${check.id}/${theirs}`);
+  await onScreen(page);
+  await ask(page, isMobile);
+  await page.locator("[data-everything-say]").click();
+  await expect(page.locator(right)).toHaveCount(8);
+  await page.locator(panel).getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(panel)).toHaveCount(0);
+  await expect(page.locator("[data-stage]")).toHaveAttribute("data-key", `${check.id}/${theirs}`);
+  const undo = page.locator("[data-withdraw]");
+  await expect(undo, "beside the colleague's name it says what it is of").toContainText("Undo everything else");
+  await expect(undo).toHaveAttribute("title", "Take back that everything else looks right (u)");
+  // Twice, as a finger does by accident: the second would be of the colleague's word.
+  if (isMobile) await undo.dblclick();
+  else {
+    await page.keyboard.down("u");
+    await page.keyboard.down("u");
+    await page.keyboard.up("u");
+  }
+  await expect(page.locator(right), "the colleague's stands").toHaveCount(1);
+  await expect.poll(() => sent.slice(1).map((s) => [s.said.map((x) => `${x.say} ${x.picture}`), !!s.rest])).toEqual([[others.map((name) => `take_back ${name}`), true]]);
+  await expect(undo, "nothing else is left to undo").not.toContainText("everything else");
+});
+
+for (const at of ["a colleague's looks right", "an open note"] as const) {
+  test(`Enter held on Undo beside ${at} takes back everything else and nothing more`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "a phone has no keys");
+    const sent = asks(page);
+    const live = structuredClone(MANY.live as Snapshot);
+    const run = live.runs[0]!;
+    const check = run.checks.find((c) => c.look)!;
+    check.look!.items = check.look!.items.slice(0, 8);
+    const [here, ...others] = check.look!.items.map((p) => p.name);
+    const on = { check: check.id, picture: here!, run: run.id };
+    if (at === "an open note") live.notes = [{ ...(WORK["needs-change"]!.world.live as Snapshot).notes![0]!, ...on, also: [] }];
+    else live.verdicts = [{ ...on, key: check.keys![here!]!, by: "bo", at: 1, head: run.head }];
+    await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot" } });
+    await pick(page, `${check.id}/${here}`);
+    await onScreen(page);
+    await ask(page, false);
+    await page.locator("[data-everything-say]").click();
+    await page.locator(panel).getByRole("button", { name: "Close" }).click();
+    const undo = page.locator("[data-withdraw]");
+    await expect(undo).toContainText("Undo everything else");
+    await undo.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(page.locator(right)).toHaveCount(at === "an open note" ? 0 : 1);
+    await expect.poll(() => sent.slice(1).map((s) => [s.said.map((x) => `${x.say} ${x.picture}`), !!s.rest])).toEqual([[others.map((name) => `take_back ${name}`), true]]);
+  });
+}
+
+test("on another picture Undo stays of what that one shows, also a colleague's looks right", async ({ page, isMobile }) => {
+  const sent = asks(page);
+  const live = structuredClone(MANY.live as Snapshot);
+  const run = live.runs[0]!;
+  const check = run.checks.find((c) => c.look)!;
+  check.look!.items = check.look!.items.slice(0, 8);
+  const names = check.look!.items.map((p) => p.name);
+  const theirs = names[7]!;
+  live.verdicts = [{ check: check.id, picture: theirs, key: check.keys![theirs]!, by: "bo", at: 1, run: run.id, head: run.head }];
+  await show(page, REVIEW_PATH, { ...MANY, live: { ...live, kind: "snapshot" } });
+  await pick(page, `${check.id}/${names[0]}`);
+  await onScreen(page);
+  await ask(page, isMobile);
+  await page.locator("[data-everything-say]").click();
+  await expect(page.locator(right)).toHaveCount(8);
+  await page.locator(panel).getByRole("button", { name: "Close" }).click();
+  await pick(page, `${check.id}/${theirs}`);
+  const undo = page.locator("[data-withdraw]");
+  await expect(undo).toBeVisible();
+  await expect(undo).not.toContainText("everything else");
+  await undo.click();
+  await expect(page.locator(right), "the others stand").toHaveCount(7);
+  await expect.poll(() => sent.slice(1).map((s) => [s.said.map((x) => `${x.say} ${x.picture}`), !!s.rest])).toEqual([[[`take_back ${theirs}`], false]]);
 });
 
 test("a stale count is refused whole, and everything waits as before", async ({ page, isMobile }) => {

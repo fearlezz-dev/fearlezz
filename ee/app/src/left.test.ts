@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { countOf, leftOf, screensIn, stillLeft } from "./left";
+import { countOf, leftOf, screensIn, stillLeft, varyingWait } from "./left";
 import { picturesOf } from "./pictures";
 import type { Note, Picture, Run, Snapshot } from "./proof";
 
@@ -78,6 +78,20 @@ describe("leftOf", () => {
     expect(all({ notes: [note(film)] })).toEqual(["a.png", other]);
     expect(all({ verdicts: before, notes: [note(film), note(other)] })).toEqual(["a.png"]);
   });
+
+  test("an open note on a film that varies by itself is counted apart, and changes nothing else", () => {
+    const [film, other] = [VARIES.name, "asks.webm"];
+    const r = run([picture("a.png"), VARIES, { ...ASKS, name: other }]);
+    const left = (...notes: Note[]) => leftOf(state(r, { notes }), r, picturesOf(r), none);
+    const counts = (l: ReturnType<typeof leftOf>) => [names(l).length, l.noted, l.varying];
+    expect(counts(left())).toEqual([2, 0, 0]);
+    expect(counts(left(note(film)))).toEqual([2, 0, 1]);
+    expect(counts(left({ ...note(film), state: "resolved" }))).toEqual([2, 0, 0]);
+    expect(counts(left(note(other, [film])))).toEqual([1, 1, 1]);
+    // The host lets a note on a film that did not change, or is flaky, lapse.
+    const quiet = run([{ ...VARIES, change: "same" }, { ...VARIES, name: "flaky.webm", flaky: true }]);
+    expect(leftOf(state(quiet, { notes: [note(film, ["flaky.webm"])] }), quiet, picturesOf(quiet), none).varying).toBe(0);
+  });
 });
 
 describe("stillLeft", () => {
@@ -98,6 +112,11 @@ describe("stillLeft", () => {
     const lost = stillLeft(left(varies).list, left(asks));
     expect([lost.list.map((p) => p.picture.name), lost.out, lost.more]).toEqual([["a.png"], 0, 1]);
   });
+});
+
+test("a note on a film that varies by itself is said to hold the review", () => {
+  expect(varyingWait(1)).toBe("1 film that varies by itself has an open note: the review waits until it is resolved");
+  expect(varyingWait(2)).toBe("2 films that vary by themselves have open notes: the review waits until they are resolved");
 });
 
 test("the count names pictures and films apart, and the screens once each", () => {
