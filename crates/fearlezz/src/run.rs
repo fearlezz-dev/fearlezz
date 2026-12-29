@@ -66,6 +66,9 @@ pub(crate) fn execute(
     };
     let (ended, mut builtin_found) = start(check, at, &dir, &listed, out)?;
     let (exit_ok, exit_code, reported) = ended.exit();
+    let unrecorded = ended.unrecorded();
+    // A command that ended well failed only for its recording, whatever was found.
+    let mut only_unrecorded = unrecorded && exit_code == Some(0);
     let never = ended.never(&log);
     let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
     let run = crate::read::Run {
@@ -99,8 +102,13 @@ pub(crate) fn execute(
             spec.read.read(&run, steps, &spec.in_tests)
         };
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
-        if !exit_ok && !found.is_empty() {
+        if !exit_ok && !found.is_empty() && !only_unrecorded {
             end = explained(spec, exit_code, reported, &unread, &run)?;
+            // They say nothing of a picture that is missing.
+            if unrecorded && matches!(end, End::Well) {
+                end = End::Failed;
+                only_unrecorded = true;
+            }
         }
         // One that failed for something else is told by its exit.
         if check.always_reports()
@@ -171,7 +179,11 @@ pub(crate) fn execute(
     let why = (!passed).then(|| {
         never.unwrap_or_else(|| {
             // An exit its findings explain is not what failed it, but for a test that failed too.
-            let exit = if ended_well { Some(0) } else { exit_code };
+            let exit = if ended_well || only_unrecorded {
+                Some(0)
+            } else {
+                exit_code
+            };
             let why = shown(&findings, generated_failed, tests, exit, errors);
             let test_failed = cases.iter().any(|c| c.failed);
             match end {
@@ -181,6 +193,8 @@ pub(crate) fn execute(
             }
         })
     });
+    let told = !matches!(why, Some(Why::Exit(_))) || cases.iter().any(|c| c.failed);
+    let cause = (only_unrecorded && !told).then_some(crate::store::Cause::Recording);
     let result = RunResult {
         id,
         check: check.id.clone(),
@@ -208,8 +222,10 @@ pub(crate) fn execute(
         reports_read: true,
         report,
         joined_judged: true,
+        recording_judged: true,
         readers: crate::read::READERS,
         why,
+        cause,
         before_why: crate::store::BeforeWhy::default(),
         dir,
         log,
@@ -399,6 +415,8 @@ enum Ended {
         exit: Exit,
         /// Whether the last command gave that exit, and wrote the findings if a file holds them.
         reported: bool,
+        /// Whether its recording did not get what the check asks for.
+        unrecorded: bool,
     },
     /// It never ran, for this reason.
     Never(Why),
@@ -410,6 +428,7 @@ impl Ended {
         Ended::Ran {
             exit,
             reported: false,
+            unrecorded: false,
         }
     }
 
@@ -417,9 +436,20 @@ impl Ended {
     /// the findings.
     fn exit(&self) -> (bool, Option<i32>, bool) {
         match self {
-            Ended::Ran { exit, reported } => (exit.success(), exit.code(), *reported),
+            Ended::Ran { exit, reported, .. } => (exit.success(), exit.code(), *reported),
             Ended::Never(_) => (false, None, false),
         }
+    }
+
+    /// Whether its recording did not get what the check asks for.
+    fn unrecorded(&self) -> bool {
+        matches!(
+            self,
+            Ended::Ran {
+                unrecorded: true,
+                ..
+            }
+        )
     }
 
     /// What kept its command from running, the shell not finding it (named in `log`) included.
@@ -516,6 +546,9 @@ struct Steps<'a, S> {
     screen: Option<S>,
     /// Whether the last step ran and wrote the findings, if a file holds them.
     reported: bool,
+    /// Whether the last step's recording did not get what the check asks for, which no finding
+    /// explains whatever its command exits with.
+    unrecorded: bool,
     /// The last step, when it joins commands of which one may have reported the findings and
     /// another given the exit.
     joined: Option<Joined>,
@@ -547,6 +580,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             log: log.try_clone()?,
             screen,
             reported: false,
+            unrecorded: false,
             joined,
         })
     }
@@ -580,6 +614,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
         Ok(Ended::Ran {
             exit: ran.exit,
             reported: self.reported,
+            unrecorded: self.unrecorded,
         })
     }
 }
@@ -617,7 +652,7 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
 impl<S> Steps<'_, S> {
     /// Runs `cmd` while recording `screen`.
     fn recording<R: crate::record::Screen>(
-        &self,
+        &mut self,
         mut cmd: Command,
         record: &crate::record::Spec,
         screen: R,
@@ -677,6 +712,7 @@ impl<S> Steps<'_, S> {
                 return failed(&mut log, "record", &e);
             }
         };
+        self.unrecorded = !recorded.recorded;
         let code = match &recorded.ended {
             crate::record::Ended::Exited(status) => status.code(),
             crate::record::Ended::OverBudget => return Ok(Exit::OverBudget),

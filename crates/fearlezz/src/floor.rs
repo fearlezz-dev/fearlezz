@@ -10,7 +10,8 @@
     reason = "with `..` a new field would be forgotten without a word"
 )]
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
@@ -64,8 +65,26 @@ impl Floor {
         let Some(base) = &opened.config else {
             return Ok(Floor::default());
         };
+        // Asked only where a check follows its project.
+        let went = if base.fanned.is_empty() {
+            Went::default()
+        } else {
+            Went {
+                root: wt.git.root.clone(),
+                moved: wt.git.moved(&wt.base)?,
+                stayed: base
+                    .markers
+                    .iter()
+                    .map(|(id, marker)| {
+                        let root = &wt.git.root;
+                        let stayed = config::projects(root, &wt.files, marker, &head.no_proof);
+                        (id.clone(), stayed)
+                    })
+                    .collect(),
+            }
+        };
         let mut weakened: Vec<Weakening> = Vec::new();
-        for (part, change) in weakenings(base, head, &wt.files) {
+        for (part, change) in weakenings(base, head, &wt.files, &went) {
             let how = change.to_string();
             if let Some(w) = weakened.iter_mut().find(|w| w.part == part) {
                 if !w.hows.contains(&how) {
@@ -133,6 +152,39 @@ impl Floor {
     }
 }
 
+/// Where the project folders of the base's checks with `each` went.
+#[derive(Default)]
+struct Went {
+    /// The change's worktree.
+    root: PathBuf,
+    /// The files that only moved, each with its path in the base.
+    moved: BTreeMap<String, String>,
+    /// The folders that are projects in the change by the file that marked them in the base, by the
+    /// check's id.
+    stayed: BTreeMap<String, Vec<String>>,
+}
+
+impl Went {
+    /// Whether git shows that the project marked by the file `marked` moved from the folder `was`
+    /// to `folder`: that file and one more, each unchanged at its place in the project.
+    fn shows(&self, was: &str, folder: &str, marked: &str) -> bool {
+        // The files at their old places in the project, by the path within it.
+        let mut same = self
+            .moved
+            .iter()
+            .filter_map(|(new, old)| Some((new, within(was, old)?)))
+            .filter(|(new, file)| **new == at(folder, file))
+            .map(|(_, file)| file);
+        same.clone().any(|file| file == marked) && same.any(|file| file != marked)
+    }
+
+    /// Whether two files of the change hold the same bytes.
+    fn alike(&self, one: &str, other: &str) -> bool {
+        let read = |file: &str| std::fs::read(self.root.join(file)).ok();
+        read(one).is_some_and(|bytes| read(other) == Some(bytes))
+    }
+}
+
 /// Whether `check` is the copy `each` made for a project folder that, in the change, is no
 /// longer a project of that check (renamed, removed, or now a member of a workspace above it):
 /// the check goes with its folder. Removing `each` itself, or one folder's check while its
@@ -149,7 +201,7 @@ fn gone_with_its_folder(base: &Config, head: &Config, check: &config::Check) -> 
 /// [`config::Pictures::weakenings`]), rules covering fewer of `files`, and new `no_proof` globs
 /// or dropped negations, each as the part and how, in the order found. Which files a check
 /// reads is only a speed hint, so it weakens only what its coverage counts.
-fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Change)> {
+fn weakenings(base: &Config, head: &Config, files: &[String], went: &Went) -> Vec<(Part, Change)> {
     let Config {
         checks,
         env,
@@ -176,11 +228,14 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         fanned: _,
         // In `lost_report` below.
         shared_report: _,
+        // Both in `switched_off` below, the markers in `left_out` and `left_behind` too.
+        shared_off: _,
+        markers: _,
     } = base;
     // A scheduled check has a floor too: its run proves the default branch on a schedule.
     let mut found: Vec<(Part, Change)> = checks
         .iter()
-        .flat_map(|b| check_weakenings(base, head, b, files))
+        .flat_map(|b| check_weakenings(base, head, b, files, went))
         .collect();
     // Checks that share a lints table would name its weakenings once each.
     let mut seen = std::collections::BTreeSet::new();
@@ -250,6 +305,7 @@ fn check_weakenings(
     head: &Config,
     b: &config::Check,
     files: &[String],
+    went: &Went,
 ) -> Vec<(Part, Change)> {
     let config::Check {
         id,
@@ -280,6 +336,11 @@ fn check_weakenings(
     let mut say = |how: Change| found.push((Part::Check(id.clone()), how));
     let Some(h) = head.checks.iter().find(|h| h.id == *id) else {
         if gone_with_its_folder(base, head, b) {
+            left_behind((base, b), head, files, went)
+                .or_else(|| switched_off((base, b), head, files, went))
+                .or_else(|| left_out((base, b), head, files, went))
+                .into_iter()
+                .for_each(&mut say);
             // Its code may still be there, as part of a project above. A copy that is new for it is
             // compared with nothing else, so how its lint tables judge is compared here.
             let copies = head
@@ -362,6 +423,198 @@ fn check_weakenings(
         found.extend(more.map(|how| (Part::Setting("commits.types".into()), how)));
     }
     found
+}
+
+/// How the change turns off the base's check `b`, whose folder is no longer a project, where its
+/// project went, so that it is lost and did not only go with its folder. Only when that is sure: a
+/// project it surely went to has it off, or the table every copy shares now turns it off, with a
+/// new project that has it off, while neither a new one nor the one that took its files in has it
+/// on. It surely went to one that took its files in, to a new one inside its folder (unless that is
+/// the root, which holds every folder), or to one git shows it moved to: the file that marks it and
+/// one more, each unchanged at its place in the project. Any other new project may be another one,
+/// which may be off, and so may a new one inside its folder, but that is named, since code split off
+/// there looks the same. Where git shows it moved to one that has the check on, nothing is lost,
+/// whatever else is off.
+fn switched_off(
+    (base, b): (&Config, &config::Check),
+    head: &Config,
+    files: &[String],
+    went: &Went,
+) -> Option<Change> {
+    let id = base.copied_from(b)?;
+    let (had, now) = (base.fanned.get(id)?, head.fanned.get(id)?);
+    let (marked, marks) = (base.markers.get(id)?, head.markers.get(id)?);
+    let was = b.command.dir.as_deref().unwrap_or(".");
+    let is_on = |folder: &str| runs_in(head, id, folder);
+    let is_new = |folder: &str| !had.iter().any(|f| f == folder);
+    let projects = || marked_by(now, marks, files);
+    let off = || projects().filter(|folder| !is_on(folder));
+
+    let moved_to = |folder: &str| went.shows(was, folder, marked);
+    // At the root every folder lies in the old one, which says nothing.
+    let inside = |folder: &str| was != "." && is_new(folder) && Path::new(folder).starts_with(was);
+    // What a project inside the old folder holds was taken in by none above.
+    let held = |file: &str| {
+        projects()
+            .filter(|p| *p != "." && *p != was && Path::new(p).starts_with(was))
+            .any(|p| Path::new(file).starts_with(p))
+    };
+    let keeps_files = files
+        .iter()
+        .any(|f| Path::new(f).starts_with(was) && !held(f));
+    let took_in = nearest_above(projects(), was).filter(|_| keeps_files);
+    if projects().any(|folder| is_on(folder) && moved_to(folder)) {
+        return None;
+    }
+    let place = off().find(|folder| took_in == Some(*folder) || inside(folder) || moved_to(folder));
+    if head.shared_off.contains(id) && !base.shared_off.contains(id) {
+        // One that has the check on may be where it went.
+        let kept = projects().any(|f| is_on(f) && (is_new(f) || took_in == Some(f)));
+        let lost = place.is_some() || off().any(is_new) && !kept;
+        return lost.then(|| "it is gone: the check every project shares is turned off".into());
+    }
+    place.map(|folder| {
+        format!(
+            "it is gone: its project is {} now, where it is turned off",
+            place_of(folder)
+        )
+        .into()
+    })
+}
+
+/// How the base's check `b`, whose folder is no longer a project, is lost because git shows its
+/// project moved to where `no_proof` leaves out the file that marks it, so that it is no project
+/// there. Only where the base's `no_proof` left it out too: a glob that newly does is named itself.
+/// Nothing is lost while the check of a project above reads that file there, and nothing is sure
+/// when a new project that has the check on has the same marking file, since that may be where it
+/// went.
+fn left_out(
+    (base, b): (&Config, &config::Check),
+    head: &Config,
+    files: &[String],
+    went: &Went,
+) -> Option<Change> {
+    let id = base.copied_from(b)?;
+    let (had, now) = (base.fanned.get(id)?, head.fanned.get(id)?);
+    let (marked, marks) = (base.markers.get(id)?, head.markers.get(id)?);
+    let was = b.command.dir.as_deref().unwrap_or(".");
+    // Git gives each file it says moved one new place.
+    let (place, _) = went
+        .moved
+        .iter()
+        .find(|(_, old)| **old == at(was, marked))?;
+    let folder = match place.strip_suffix(marked.as_str())? {
+        "" => ".",
+        folder => folder.strip_suffix('/')?,
+    };
+    if !head.no_proof.is_match(place)
+        || !base.no_proof.is_match(place)
+        || now.iter().any(|project| project == folder)
+        || !went.shows(was, folder, marked)
+    {
+        return None;
+    }
+    let read_there = marked_by(now, marks, files)
+        .filter(|project| within(project, folder).is_some())
+        .filter_map(|project| copy_in(head, id, project))
+        .any(|above| above.reads(place));
+    let elsewhere = marked_by(now, marks, files)
+        .filter(|project| runs_in(head, id, project) && !had.iter().any(|f| f == project))
+        .any(|project| went.alike(&at(project, marked), place));
+    let place = place_of(folder);
+    (!read_there && !elsewhere).then(|| {
+        format!("it is gone: its project is {place} now, which no_proof leaves out").into()
+    })
+}
+
+/// How the base's check `b`, whose folder no longer has a copy of it, is lost because `each` names
+/// another file now: its project is still there, by the file that marked it. The nearest project
+/// above that has the new file takes it in when it has the check on and was none of its projects
+/// before; one that was, beside `b`, never ran this project. The root the check falls back to
+/// without any project is none, unless it has the new file and `no_proof` leaves it out.
+fn left_behind(
+    (base, b): (&Config, &config::Check),
+    head: &Config,
+    files: &[String],
+    went: &Went,
+) -> Option<Change> {
+    let id = base.copied_from(b)?;
+    let (had, now) = (base.fanned.get(id)?, head.fanned.get(id)?);
+    let (marked, marks) = (base.markers.get(id)?, head.markers.get(id)?);
+    let was = b.command.dir.as_deref().unwrap_or(".");
+    if marked == marks || !went.stayed.get(id)?.iter().any(|folder| folder == was) {
+        return None;
+    }
+    let above = nearest_above(marked_by(now, marks, files), was);
+    if above.is_some_and(|f| runs_in(head, id, f) && !had.iter().any(|had| had == f)) {
+        return None;
+    }
+    let place = place_of(was);
+    Some(
+        format!(
+            "it is gone: its project is still {place}, but each names {marks} now, not {marked}"
+        )
+        .into(),
+    )
+}
+
+/// The path of `file` in the project folder `folder`.
+fn at(folder: &str, file: &str) -> String {
+    match folder {
+        "." => file.to_owned(),
+        _ => format!("{folder}/{file}"),
+    }
+}
+
+/// The path within the project folder `folder` of `path`, if it lies there.
+fn within<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
+    match folder {
+        "." => Some(path),
+        _ => path.strip_prefix(folder)?.strip_prefix('/'),
+    }
+}
+
+/// A project folder as a sentence says where it is.
+fn place_of(folder: &str) -> String {
+    match folder {
+        "." => "at the root".to_owned(),
+        _ => format!("in {folder}"),
+    }
+}
+
+/// The copy `head` has of the check `id` for `folder`, by its name, since its own table may run it
+/// in another folder.
+fn copy_in<'a>(head: &'a Config, id: &str, folder: &str) -> Option<&'a config::Check> {
+    let copy = match folder {
+        "." => id.to_owned(),
+        _ => format!("{id}/{folder}"),
+    };
+    head.checks.iter().find(|c| c.id == copy)
+}
+
+/// Whether `head` has the copy of the check `id` for `folder`: see [`copy_in`].
+fn runs_in(head: &Config, id: &str, folder: &str) -> bool {
+    copy_in(head, id, folder).is_some()
+}
+
+/// The `folders` of a check with `each` that are projects by the file `marks`: without any, the
+/// check falls back to the root, which is none, unless it has the file and `no_proof` leaves it out.
+fn marked_by<'a>(
+    folders: &'a [String],
+    marks: &str,
+    files: &[String],
+) -> impl Iterator<Item = &'a str> {
+    folders
+        .iter()
+        .map(String::as_str)
+        .filter(move |folder| files.contains(&at(folder, marks)))
+}
+
+/// The nearest of `projects` that is `folder` or holds it.
+fn nearest_above<'a>(projects: impl Iterator<Item = &'a str>, folder: &str) -> Option<&'a str> {
+    projects
+        .filter(|project| *project == "." || Path::new(folder).starts_with(project))
+        .max_by_key(|p| Path::new(p).components().count() - usize::from(*p == "."))
 }
 
 /// How the findings report that the base's check `b`, gone with its folder, had to leave is no
@@ -596,8 +849,7 @@ fn exceptions(
         let Some(tool) = table.first().map(|e| e.tool.name()) else {
             continue;
         };
-        let mut levels: std::collections::BTreeMap<_, Vec<&str>> =
-            std::collections::BTreeMap::new();
+        let mut levels: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         for e in table {
             levels.entry(e.now).or_default().push(&e.rule);
         }
@@ -791,8 +1043,7 @@ fn lost_code(
         h.is_none_or(reads_all) && head.no_proof.is_match(file) && !base.no_proof.is_match(file)
     };
     // By the check that generates them, those no check does first.
-    let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
-        std::collections::BTreeMap::new();
+    let mut lost: BTreeMap<Option<&str>, Vec<&String>> = BTreeMap::new();
     for file in files
         .iter()
         .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))

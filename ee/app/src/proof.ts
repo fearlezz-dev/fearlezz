@@ -1866,6 +1866,12 @@ report_left?: boolean | null,
  */
 joined_judged?: boolean | null, 
 /**
+ * Whether its recording got what the check asks for, for a pass of a check that records and
+ * has findings, whose exit those explain. An older Fearlezz let them explain a recording that
+ * failed and did not say so, so such a pass stands in for a run only with this.
+ */
+recording_judged?: boolean | null, 
+/**
  * Which reading of JUnit and coverage reports judged it, counted up when a report that
  * passed before fails. An older Fearlezz passed one that breaks off and did not say so, so
  * a pass of a check that reads such a report stands in for a run only with this.

@@ -109,10 +109,20 @@ impl Git {
     /// Each file that git sees as renamed since `from`, the base commit, changed or not, with
     /// the path it had there.
     pub(crate) fn renamed(&self, from: &str) -> Result<BTreeMap<String, String>> {
+        self.renames(from, "-M")
+    }
+
+    /// Those of [`Git::renamed`] whose content is byte for byte as it was there; committed or
+    /// staged, as git sees no other new file.
+    pub(crate) fn moved(&self, from: &str) -> Result<BTreeMap<String, String>> {
+        self.renames(from, "-M100%")
+    }
+
+    fn renames(&self, from: &str, alike: &str) -> Result<BTreeMap<String, String>> {
         let diff = self.git(&[
             "diff",
             "--name-status",
-            "-M",
+            alike,
             "--diff-filter=R",
             "--no-ext-diff",
             "-z",

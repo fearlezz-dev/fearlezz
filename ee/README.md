@@ -526,18 +526,23 @@ gets the permission. Its person is asked again.
 - **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
   never part of Y or of how far it reaches. It first shows how many pictures and films are left in
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
-  yet would be on, or one with files still arriving. Only its own button then says it. It is of
-  exactly what was counted: each picture goes with the key of what it showed, what comes later is
-  not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
-  said as long as the page is open: the panel opens again for one that comes after it was closed,
-  and the work's next review says one that came when its review was closed or that a newer run took
-  from the screen before the person closed it. The host takes it on a CI run of the work's newest
-  head only, settles no note with it, never says again what looks right already, and checks all of
-  this once more in the work's room, so a note made at the same moment wins. It accepts no weakening
-  and merges nothing. Undo takes back what it gave, on any head: only the person's own word on what
-  each picture showed. What another person said, of that or of what it showed before, stands, and so
-  does an early yes. U is of the last thing said: a single looks right after it closes the panel
-  that offers to undo it all.
+  yet would be on, or one with files still arriving. It also says how many films that vary by
+  themselves have an open note, which holds review though they wait for no look. Only its own
+  button then says it. It is of exactly what was counted: each picture goes with the key of what it
+  showed, what comes later is not in it, what changed or was judged meanwhile falls out, and another
+  run closes it. A refusal is said as long as the page is open: the panel opens again for one that
+  comes after it was closed, and the work's next review says one that came when its review was
+  closed or that a newer run took from the screen before the person closed it. The host takes it on
+  a CI run of the work's newest head only, settles no note with it, never says again what looks
+  right already, and checks all of this once more in the work's room, so a note made at the same
+  moment wins. It accepts no weakening and merges nothing. Undo takes back what it gave, on any
+  head: only the person's own word on what each picture showed. What another person said, of that or
+  of what it showed before, stands, and so does an early yes. U is of the last thing said: a single
+  looks right after it closes the panel that offers to undo it all. On the picture shown when
+  everything else was said, Undo is of that, also once the panel is closed and though another
+  person's looks right stands there: its button then says "Undo everything else". On another
+  picture that looks right and was not among them, it is of that one. A key held down or the
+  second click of a double click undoes nothing more.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -865,6 +870,14 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
   (`pushsubscriptionchange`).
 - **What pushes.** One box per kind of ask; a kind pushes unless the person turned it off
   (`quiet`), so a kind added later pushes from the start.
+  An earlier save of a page that ends after a later one of the same page changes nothing, nor
+  does one of a page left behind once the next settings page in its tab saved: a page that goes
+  while a save waits or has no answer leaves its random name, never a choice, in the tab's session storage
+  (`ee/app/src/turns.ts`). Saves of different tabs count in the order they arrive. Each carries every box, so
+  one from a page that has not read the list since also takes back what another page chose. A save
+  that the host failed on, or whose answer got lost, may have been kept: the page reads the list
+  again, and one kept only after that shows once the page is loaded anew. The list answers
+  `no-store`, so after Back the page shows what the host keeps now, for who is signed in now.
 - **Asks.** A work asks people what the overview shows (`Review::asks`): look, merge, accept,
   help when stuck, or a rebase on a conflict. Its room settles who is told on its alarm, after
   every write that can move its review and whenever it observes the work (`ee/host/src/notify.rs`).
@@ -905,7 +918,7 @@ its home screen), and by nothing else. Its crypto is Web Crypto, as the rest of 
 | `GET /api/v2/push` | With a browser session: `{"browsers": [{"id", "name", "platform", "added"}], "off": [kind]}`. |
 | `POST /api/v2/push/browsers` | From the app's page: the subscription as `PushSubscription.toJSON()` gives it. `200` the browser; the same browser again keeps when it was added. `400` for an endpoint that is no push service's or keys that are no keys, `409` past 20 browsers. |
 | `POST /api/v2/push/browsers/<id>/off` | From the app's page: forgets the browser; `404` for one the person lacks. |
-| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind]}`, kept each once in the order pages show them; `400` for a kind there is not. |
+| `POST /api/v2/push/preferences` | From the app's page: `{"off": [kind], "turn": {"page", "n", "after": [page]}}`, kept each once in the order pages show them. `turn` may be left out: `page` is 32 hex digits the page picks for itself, `n` counts up over its saves, and one that is not above the last one taken changes nothing. `after`, which may be left out too, names at most 16 pages that were in the same tab before it: no later save of theirs changes anything. Answers `{"off"}` as kept; `400` for a kind there is not or a turn it cannot read. |
 | `POST /api/v2/push/test` | From the app's page: pushes "Push works" to every browser. `{"sent", "gone", "failed"}`; `409` when the host has no `VAPID_KEY`. |
 
 The settings page shows it (`ee/app/src/PushSettings.tsx`): Turn on push here (P), each browser
