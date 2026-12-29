@@ -495,6 +495,13 @@ struct Closed {
     skipped: bool,
 }
 
+impl Closed {
+    /// A failure after its end is its own, whatever it says of itself.
+    fn fail(&mut self) {
+        (self.case.failed, self.case.flaky, self.skipped) = (true, false, false);
+    }
+}
+
 impl Open {
     /// Adds the case to `closed`. Gives its place when it ended inside an element of its own: a
     /// closing tag the test printed may have ended it.
@@ -563,13 +570,15 @@ impl Open {
 /// What stands outside every test case, though it may be of one a closing tag it printed ended.
 #[derive(Default)]
 struct Outside {
-    /// The last case that ended inside an element of its own.
+    /// The last case that ended inside an element of its own, which no whole report has: a failure
+    /// here is taken for its own.
     cut: Option<usize>,
     failure: Failure,
 }
 
-/// A failure outside every test case. A suite may have one of its own, so it is a test's only when a
-/// test case starts in it, or a closing tag of one is left over after it.
+/// A failure outside every test case, with none known to be cut short. A suite may have one of its
+/// own, so it is a test's only when a test case starts in it, or a closing tag of one is left over
+/// after it.
 #[derive(Default, PartialEq, Eq)]
 enum Failure {
     #[default]
@@ -579,6 +588,15 @@ enum Failure {
 }
 
 impl Outside {
+    /// A failure starts, or is there whole when `empty`.
+    fn fails(&mut self, empty: bool, closed: &mut [Closed]) {
+        match self.cut.and_then(|at| closed.get_mut(at)) {
+            Some(of) => of.fail(),
+            None if empty => self.failure = Failure::Ended,
+            None => self.failure = Failure::Open,
+        }
+    }
+
     /// A test case starts.
     fn starts(&mut self, closed: &mut [Closed]) {
         if self.failure == Failure::Open {
@@ -587,18 +605,12 @@ impl Outside {
         self.failure = Failure::None;
     }
 
-    /// A tag shows that a failure here, if there is one, is of the case cut short, or else of the
-    /// last one.
+    /// A tag shows that a failure here, if there is one, is of a test: the last one.
     fn blame(&mut self, closed: &mut [Closed]) {
-        let Self { cut, failure } = std::mem::take(self);
-        let of = match cut {
-            Some(at) => closed.get_mut(at),
-            None => closed.last_mut(),
-        };
-        if failure != Failure::None
-            && let Some(of) = of
+        if std::mem::take(&mut self.failure) != Failure::None
+            && let Some(last) = closed.last_mut()
         {
-            (of.case.failed, of.case.flaky, of.skipped) = (true, false, false);
+            last.fail();
         }
     }
 }
@@ -704,8 +716,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             "flakyFailure" | "flakyError" if open.printed > 0 => open.failed_within = true,
             "flakyFailure" | "flakyError" => open.flaky = open.flaky.max(open.sure()),
             "failure" | "error" if open.case.is_some() => open.failed = true,
-            "failure" | "error" if empty => outside.failure = Failure::Ended,
-            "failure" | "error" => outside.failure = Failure::Open,
+            "failure" | "error" => outside.fails(empty, &mut closed),
             _ => {}
         }
         if !empty && open.case.is_some() && tag.local_name().as_ref() != "testcase" {

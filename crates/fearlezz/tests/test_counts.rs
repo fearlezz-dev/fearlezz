@@ -716,6 +716,22 @@ fn a_printed_test_case_is_no_test() {
             vec!["a"],
         ),
         (
+            "in the output after its failure, after a closing tag",
+            format!(
+                "<testcase name=\"a\"><system-out></testcase></system-out><failure/><system-err>{printed}</system-err></testcase>"
+            ),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in the output after its failure, after two closing tags",
+            "<testcase name=\"a\"><system-out></testcase></testcase></system-out><failure/>\
+             <system-err><testcase name=\"x\"></system-err></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
             "after a suite's own error",
             "<testcase name=\"a\"></testcase><error>no</error><testcase name=\"b\"></testcase>".to_owned(),
             "2 tests",
