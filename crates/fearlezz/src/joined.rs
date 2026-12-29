@@ -112,7 +112,8 @@ struct Joint {
     at: Option<usize>,
     /// Where the last command begins of the group it is, `(...)` or `{ ...; }`.
     inner: Option<usize>,
-    /// It only prints, so it cannot be what failed, nor is it missed when it does not run.
+    /// It only prints, changes the folder or forgets a variable, so it is not what failed, nor is
+    /// it missed when it does not run.
     prints: bool,
     /// Which command began last says little: another stands in when this one fails (`||`), or it
     /// ends the script with an exit that may be an earlier command's.
@@ -138,7 +139,10 @@ impl Joint {
             self.prints = self.empty
                 && self.inner.is_none()
                 && !self.unclear
-                && matches!(word, "echo" | "printf" | "true" | ":");
+                && matches!(
+                    word,
+                    "echo" | "printf" | "true" | ":" | "cd" | "pushd" | "popd" | "unset"
+                );
             self.unclear |= matches!(word, "exit" | "return");
         }
         // What it runs to know what to print may fail or be missed.
@@ -363,11 +367,21 @@ fn within(text: &[u8], mut i: usize, close: u8) -> Option<usize> {
             c if *c == close => return Some(i + 1),
             b'(' if close == b')' => within(text, i + 1, b')')?,
             b'#' if close == b')' => return None,
+            // Its patterns end with a `)` of their own.
+            b'c' if close == b')' && names_case(text, i) => return None,
             b'<' if text.get(i + 1) == Some(&b'<') => return None,
             b'\'' | b'"' if close == b'}' => return None,
             _ => piece(text, i)?,
         };
     }
+}
+
+/// Whether the word `case` stands at `i`.
+fn names_case(text: &[u8], i: usize) -> bool {
+    let ends = |c: Option<&u8>| c.is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
+    text.get(i..).is_some_and(|rest| rest.starts_with(b"case"))
+        && ends(text.get(i + 4))
+        && ends(i.checked_sub(1).and_then(|i| text.get(i)))
 }
 
 #[cfg(test)]
@@ -405,6 +419,11 @@ mod tests {
             "a &&@ b && echo ok >&2",
             "a &&@ b && >&2 echo ok",
             "a &&@ b $_x",
+            "a &&@ b && cd ..",
+            "(a &&@ b && popd && unset X)",
+            "a &&@ cd \"$(b)\"",
+            "a && cd b &&@ c",
+            "a \"$(b lowercase c)\" &&@ d",
             "a é &&@ ü",
         ] {
             let script = marked.replace('@', "");
@@ -422,6 +441,9 @@ mod tests {
             "a && echo ok",
             "a && b || c",
             "a && echo ok 1>&2",
+            "a && cd ..",
+            "a && b \"$(case $X in x) echo \"p && q\";; esac)\"",
+            "a && b $(\ncase $X in x) c;; esac) && d",
             "a; c=$?; b && exit $c",
             "a && b \"$_\"",
             "a && b ${_}",

@@ -874,6 +874,11 @@ fn commands_joined_before_the_linter_leave_its_old_findings_passing() {
         format!("warn {out} && lint {out}"),
         // What follows only says that all went well.
         format!("lint {out} && echo 'no problems'"),
+        // Nor does going back to where it began.
+        format!("cd sub && lint {out} && cd .."),
+        format!("X=1 && lint {out} && unset X"),
+        // A pattern's bracket inside a substitution, whose text the mark must not change.
+        format!("lint {out}; cd sub && test \"$(case a in a) echo \"p && q\";; esac)\" = 'p && q'"),
         // Nothing failed.
         format!("warn {out} && true"),
         format!("warn {out} && touch ran"),
