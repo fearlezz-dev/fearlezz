@@ -522,6 +522,7 @@ fn ci_after(edit: impl Fn(&str) -> String) -> common::Output {
             ("src/gen/c.rb", "one\n"),
             ("src/data.json", "{}\n"),
             ("src/notes.md", "notes\n"),
+            ("src/api.d.ts", "one\n"),
             ("api/d.rb", "one\n"),
             ("src/run.sh", "one\n"),
         ],
@@ -603,8 +604,12 @@ fn what_coverage_still_measures_or_never_did_weakens_nothing() {
             ci_after(|c| c.replace("[\"src/**\"]", "[\"src/*.rb\", \"src/gen/**\"]")),
         ),
         (
-            "generated data and prose",
-            ci_after(|c| format!("{GENERATOR}generates = [\"src/*.json\", \"src/*.md\"]\n{c}")),
+            "generated data, prose and declarations",
+            ci_after(|c| {
+                format!(
+                    "{GENERATOR}generates = [\"src/*.json\", \"src/*.md\", \"src/*.d.ts\"]\n{c}"
+                )
+            }),
         ),
         (
             "generated files it does not read",
@@ -719,33 +724,58 @@ fn a_copy_loses_no_code_another_copy_measures() {
     }
 }
 
-/// A nested project the change makes part of the root's has no copy left to measure it.
+/// The copies of a check for each project measure the code between them, so a project that comes,
+/// goes or joins the root's loses only what no copy measures any more.
 #[test]
-fn code_of_a_copy_that_joins_the_root_is_still_the_roots_to_count() {
+fn code_moves_between_the_copies_of_a_check_unless_no_copy_measures_it() {
+    const OWN: &str = "[workspace]\n";
+    const JOINED: &[(&str, &str)] = &[
+        ("Cargo.toml", "[workspace]\nmembers = [\"ee\"]\n"),
+        ("ee/Cargo.toml", "[package]\nname = \"ee\"\n"),
+    ];
     let config = |inputs: &str| {
         format!(
             "[check.tests]\nrun = \"true\"\neach = \"Cargo.toml\"\nstage = \"working\"\n\
              coverage = \"lcov\"\n{inputs}"
         )
     };
-    let repo = Repo::new(
-        &config(""),
-        &[
-            ("Cargo.toml", "[workspace]\n"),
-            ("src/a.rs", "one\n"),
-            ("ee/Cargo.toml", "[workspace]\n"),
-            ("ee/c.rs", "one\n"),
-        ],
-    );
-    repo.branch("feat/x");
-    repo.write("Cargo.toml", "[workspace]\nmembers = [\"ee\"]\n");
-    repo.write("ee/Cargo.toml", "[package]\nname = \"ee\"\n");
-    repo.write("fearlezz.toml", &config("inputs = [\"src/**\"]\n"));
-    repo.commit("join");
-    let out = repo.fz(&["run", "--ci"]).stdout;
-    assert!(!out.contains("tests/ee"), "{out}");
-    let lost = "weakens tests: its coverage no longer counts ee/c.rs";
-    assert!(out.lines().any(|l| l == lost), "{out}");
+    let src = "inputs = [\"src/**\"]\n";
+    let ee = "inputs = [\"src/**\", \"ee/**\"]\n";
+    let own: &[(&str, &str)] = &[("ee/Cargo.toml", OWN), ("ee/c.rs", "one\n")];
+    let mut wrong = Vec::new();
+    let lost = Some("weakens tests/ee: its coverage no longer counts ee/c.rs");
+    for (what, before, base, change, head, how) in [
+        ("joins, unread", own, "", JOINED, src, lost),
+        ("joins one that was narrow", own, src, JOINED, src, lost),
+        ("joins one that reads it", own, src, JOINED, ee, None),
+        ("joins one that reads all", own, "", JOINED, "", None),
+        ("comes", &[], "", own, src, None),
+        (
+            "splits off",
+            &[JOINED[0], JOINED[1], own[1]],
+            "",
+            &[("Cargo.toml", OWN), own[0]],
+            src,
+            None,
+        ),
+    ] {
+        let mut files = vec![("Cargo.toml", OWN), ("src/a.rs", "one\n")];
+        files.retain(|(f, _)| !before.iter().any(|(b, _)| b == f));
+        files.extend_from_slice(before);
+        let repo = Repo::new(&config(base), &files);
+        repo.branch("feat/x");
+        for (file, text) in change {
+            repo.write(file, text);
+        }
+        repo.write("fearlezz.toml", &config(head));
+        repo.commit("projects");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        let named: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if named != Vec::from_iter(how) {
+            wrong.push(format!("{what}: {named:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

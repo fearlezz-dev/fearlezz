@@ -10,6 +10,8 @@
     reason = "with `..` a new field would be forgotten without a word"
 )]
 
+use std::path::Path;
+
 use anyhow::Result;
 use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
 use fearlezz_proof::review::Accept;
@@ -137,19 +139,9 @@ impl Floor {
 /// folder stays, is gone.
 fn gone_with_its_folder(base: &Config, head: &Config, check: &config::Check) -> bool {
     let folder = check.command.dir.as_deref().unwrap_or(".");
-    base.fanned.iter().any(|(id, folders)| {
-        let named = if folder == "." {
-            check.id == *id
-        } else {
-            check.id == format!("{id}/{folder}")
-        };
-        named
-            && folders.iter().any(|f| f == folder)
-            && head
-                .fanned
-                .get(id)
-                .is_some_and(|now| !now.iter().any(|f| f == folder))
-    })
+    base.copied_from(check)
+        .and_then(|id| head.fanned.get(id))
+        .is_some_and(|now| !now.iter().any(|f| f == folder))
 }
 
 /// How `head` proves less than `base`: a check gone, running another command, at a later
@@ -291,9 +283,11 @@ fn check_weakenings(
     let mut found = Vec::new();
     let mut say = |how: Change| found.push((Part::Check(id.clone()), how));
     let Some(h) = head.checks.iter().find(|h| h.id == *id) else {
-        if !gone_with_its_folder(base, head, b) {
-            say("it is gone".into());
+        if gone_with_its_folder(base, head, b) {
+            // Its code may still be there, as part of a project above.
+            return lost_code((base, b), head, None, files);
         }
+        say("it is gone".into());
         return found;
     };
     command(&b.command, &h.command)
@@ -607,47 +601,87 @@ fn coverage(
         let how = Change::replaced("its coverage target is lower", was, is);
         found.push((part(), how));
     }
-    // A check without inputs of its own reads the whole tree but what needs no proof.
-    let whole_tree = |c: &config::Check| c.inputs.patterns().first().is_some_and(|p| p == "**");
-    let exempted =
-        |file: &str| whole_tree(h) && head.no_proof.is_match(file) && !base.no_proof.is_match(file);
-    // It then says nothing of what it measures, which is its folder's code, but for the projects
-    // its other copies measure, before and after.
-    let mut nested = base.nested_copies(b);
-    let still = head.nested_copies(h);
-    nested.retain(|dir| still.contains(dir));
-    let elsewhere = |file: &str| {
-        let below = |dir: &str| std::path::Path::new(file).starts_with(dir);
-        let outside = b.command.dir.as_deref().is_some_and(|dir| !below(dir));
-        whole_tree(b) && (outside || nested.iter().any(|dir| below(dir)))
+    found.extend(lost_code((base, b), head, Some(h), files));
+    found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
+    let table = [Tool::Coverage];
+    let new = levels.exceptions(&table, Level::Gate, (&now.levels, &table), |_, _| false);
+    found.extend(new.iter().map(exception));
+    found
+}
+
+/// Whether `check` reads the whole tree but what needs no proof, as one without inputs of its own.
+fn reads_all(check: &config::Check) -> bool {
+    check.inputs.patterns().first().is_some_and(|p| p == "**")
+}
+
+/// Whether the coverage of `check` counts `file` when its report names it.
+fn counts(check: &config::Check, file: &str) -> bool {
+    check.reads(file)
+        && check
+            .coverage
+            .as_ref()
+            .is_some_and(|by| !by.leaves_out(file))
+}
+
+/// Whether `config`'s check `check` measures `file`, as far as its config tells: one that reads
+/// the whole tree says nothing of what it measures, which is its folder's code, but for the
+/// projects its other copies measure.
+fn measures(config: &Config, check: &config::Check, file: &str) -> bool {
+    let below = |dir: &str| Path::new(file).starts_with(dir);
+    let its_own = || {
+        check.command.dir.as_deref().is_none_or(below)
+            && !config.nested_copies(check).into_iter().any(below)
+    };
+    counts(check, file) && (!reads_all(check) || its_own())
+}
+
+/// Which of `files` the base's check `b` measures and `head` no longer does: neither the same
+/// check `h`, if it is still there, nor another copy its `each` makes.
+fn lost_code(
+    (base, b): (&Config, &config::Check),
+    head: &Config,
+    h: Option<&config::Check>,
+    files: &[String],
+) -> Vec<(Part, Change)> {
+    let Some(Coverage { read, .. }) = &b.coverage else {
+        return Vec::new();
+    };
+    let copied = base.copied_from(b);
+    let copies: Vec<&config::Check> = head
+        .checks
+        .iter()
+        .filter(|c| copied.is_some() && head.copied_from(c) == copied)
+        .collect();
+    let still = |file: &str| {
+        h.is_some_and(|h| counts(h, file)) || copies.iter().any(|c| measures(head, c, file))
+    };
+    // Named for itself, as a new glob of `no_proof`.
+    let exempted = |file: &str| {
+        h.is_none_or(reads_all) && head.no_proof.is_match(file) && !base.no_proof.is_match(file)
     };
     // By the check that generates them, those no check does first.
     let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
         std::collections::BTreeMap::new();
     for file in files
         .iter()
-        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f) && !elsewhere(f))
-        .filter(|f| counted(b, f) && !counted(h, f))
+        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))
+        .filter(|f| measures(base, b, f) && !still(f))
     {
         let by = head.checks.iter().find(|c| c.generated(file));
         lost.entry(by.map(|c| c.id.as_str()))
             .or_default()
             .push(file);
     }
-    for (by, files) in lost {
-        if let Some(files) = some_files(files.into_iter()) {
+    lost.into_iter()
+        .filter_map(|(by, files)| {
+            let files = some_files(files.into_iter())?;
             let by = by.map_or(String::new(), |id| {
                 format!(", which {id} says it generates")
             });
             let how = format!("its coverage no longer counts {files}{by}");
-            found.push((part(), how.into()));
-        }
-    }
-    found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
-    let table = [Tool::Coverage];
-    let new = levels.exceptions(&table, Level::Gate, (&now.levels, &table), |_, _| false);
-    found.extend(new.iter().map(exception));
-    found
+            Some((Part::Check(b.id.clone()), how.into()))
+        })
+        .collect()
 }
 
 /// Weakenings of parts of the config other than a check, each as its path and how.

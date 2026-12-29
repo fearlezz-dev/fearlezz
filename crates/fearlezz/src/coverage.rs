@@ -391,6 +391,13 @@ impl Reader {
 
     /// Whether a report of its format may name `file`, by its ending.
     pub(crate) fn may_name(&self, file: &str) -> bool {
+        // TypeScript's declarations hold no code that runs.
+        if [".d.ts", ".d.mts", ".d.cts"]
+            .iter()
+            .any(|e| file.ends_with(e))
+        {
+            return false;
+        }
         let Some(ending) = Path::new(file).extension().and_then(|e| e.to_str()) else {
             return false;
         };
