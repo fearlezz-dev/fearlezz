@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.4](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.3...v0.18.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* a tool that always leaves a findings report fails its check without one ([#285](https://github.com/fearlezz-dev/fearlezz/issues/285)) ([026ad44](https://github.com/fearlezz-dev/fearlezz/commit/026ad44d9340cc2e716b994d12c7f4cb430ddd44))
+
 ## [0.18.3](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.2...v0.18.3) (2026-12-29)
 
 
