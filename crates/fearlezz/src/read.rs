@@ -22,12 +22,13 @@ pub(crate) const LOG: &str = "output.log";
 
 /// Which reading of test and coverage reports judged a run, counted up when a report that
 /// passed before fails: 1 fails one that breaks off or that nobody can read, 2 a JUnit report with
-/// a failure that a skip or tags a test printed hid. Stored with each result, never part of its key,
+/// a failure that a skip or tags a test printed hid, 3 one with a failure that a comment or CDATA a
+/// test printed hid. Stored with each result, never part of its key,
 /// by which verdicts on pictures hold.
-pub(crate) const READERS: u32 = 2;
+pub(crate) const READERS: u32 = 3;
 
 /// The first of [`READERS`] that reads a JUnit report as this one does.
-pub(crate) const JUNIT_READER: u32 = 2;
+pub(crate) const JUNIT_READER: u32 = 3;
 
 /// The first of [`READERS`] that reads a coverage report as this one does.
 pub(crate) const COVERAGE_READER: u32 = 1;
