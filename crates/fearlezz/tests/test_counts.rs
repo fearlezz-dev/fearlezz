@@ -588,6 +588,14 @@ fn a_failure_after_a_whole_printed_test_case_still_counts() {
         ),
         ("in its failure", format!("<failure>{printed}</failure>")),
         (
+            "the word skipped after a closing tag of its output",
+            "<system-out></system-out><skipped/></system-out><failure/>".to_owned(),
+        ),
+        (
+            "the word skipped between tags of its output that nest",
+            "<system-out></system-out><skipped/><system-out></system-out><failure/>".to_owned(),
+        ),
+        (
             "tags of its output and the word skipped in its failure",
             "<system-out><system-out></system-out><failure><testcase name=\"x\"></system-out><skipped/></failure>"
                 .to_owned(),
@@ -614,6 +622,7 @@ fn a_failure_after_a_whole_printed_test_case_still_counts() {
 fn a_printed_test_case_is_no_test() {
     let printed = "<testcase name=\"x\">said</testcase>";
     let b = "<testcase name=\"b\"><failure/></testcase>";
+    let tail = "<testcase name=\"a\"><system-out></system-out></testcase></system-out>";
     let print =
         |more: &str| format!("<testcase name=\"a\"><system-out>{more}</system-out></testcase>");
     let mut wrong = Vec::new();
@@ -732,6 +741,37 @@ fn a_printed_test_case_is_no_test() {
             vec!["a"],
         ),
         (
+            "the word skipped after a closing tag and the start of another",
+            "<testcase name=\"a\"><system-out></testcase><testcase name=\"x\"><skipped/></system-out><failure/></testcase>"
+                .to_owned(),
+            "2 tests",
+            vec!["x"],
+        ),
+        (
+            "whole in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err>{printed}</system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "empty in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err><testcase name=\"x\"/></system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "only its start in the output after its failure, after the end of a report",
+            format!("{tail}<failure/><system-err><testcase name=\"x\"></system-err></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
+            "after a closing tag in its failure, after the end of a report",
+            format!("{tail}<failure></failure><testcase name=\"x\"></failure></testcase>"),
+            "2 tests",
+            vec!["a"],
+        ),
+        (
             "after a suite's own error",
             "<testcase name=\"a\"></testcase><error>no</error><testcase name=\"b\"></testcase>".to_owned(),
             "2 tests",
@@ -809,6 +849,12 @@ fn a_printed_flaky_attempt_excuses_no_failure() {
         ),
         (
             format!("{flaky}<system-out><testcase name=\"x\">said</testcase></system-out>"),
+            true,
+        ),
+        (
+            format!(
+                "{flaky}<system-out><testcase name=\"x\">said</testcase></system-out><failure/>"
+            ),
             true,
         ),
         // As nextest writes it.
