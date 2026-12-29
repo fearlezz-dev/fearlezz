@@ -473,8 +473,8 @@ fn switched_off(
 
 /// How the base's check `b`, whose folder no longer has a copy of it, is lost because `each` names
 /// another file now: its project is still there, by the file that marked it. The nearest project
-/// above that has the new file takes it in when it newly has the check, on; one that had its own
-/// beside `b` never ran this project. The root the check falls back to without any project is none.
+/// above that has the new file takes it in when it has the check on and was none of its projects
+/// before; one that was, beside `b`, never ran this project. The root the check falls back to without any project is none.
 fn left_behind(
     (base, b): (&Config, &config::Check),
     head: &Config,
