@@ -471,6 +471,8 @@ enum Said {
 #[derive(Default)]
 struct Says {
     skipped: bool,
+    /// It is still to do, in Node's words, which writes how it failed beside that.
+    todo: bool,
     flaky: Said,
     failed: bool,
     /// A test case it printed says failed or flaky.
@@ -480,9 +482,9 @@ struct Says {
 }
 
 impl Says {
-    /// The case as the report leaves it, none when it was skipped. A test that failed was not
-    /// skipped, and where the tags do not nest nothing excuses a failure: whose the words are is
-    /// not sure then.
+    /// The case as the report leaves it, an error when it was skipped. A test that failed was not
+    /// skipped, unless it is still to do, and where the tags do not nest nothing excuses a failure:
+    /// whose the words are is not sure then.
     fn judge(&self, mut case: Case, nests: bool) -> Result<Case, Case> {
         let failed = self.failed || self.printed_failed || self.failed_after && !nests;
         // nextest, by default, writes a `<failure>` beside the flaky attempts as well
@@ -493,7 +495,8 @@ impl Says {
             Said::Perhaps | Said::Surely => !failed,
         };
         case.failed = failed && !case.flaky;
-        if self.skipped && !failed {
+        let todo = self.todo && nests && !self.printed_failed;
+        if self.skipped && !failed || todo {
             return Err(case);
         }
         Ok(case)
@@ -669,7 +672,11 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                 }
                 continue;
             }
-            "skipped" => open.says.skipped |= open.printed == 0,
+            "skipped" => {
+                open.says.skipped |= open.printed == 0;
+                let todo = attr(&tag, "type").is_some_and(|t| t == "todo");
+                open.says.todo |= todo && open.sure() == Said::Surely;
+            }
             "failure" | "error" | "flakyFailure" | "flakyError" if open.printed > 0 => {
                 open.says.printed_failed = true;
             }

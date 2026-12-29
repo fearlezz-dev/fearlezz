@@ -777,6 +777,29 @@ fn a_printed_test_case_is_no_test() {
             "2 tests",
             vec![],
         ),
+        (
+            "a todo that fails, as Node's runner writes it",
+            "<testcase name=\"later\"><skipped type=\"todo\" message=\"true\"/>\
+             <failure type=\"testCodeFailure\" message=\"not built yet\">at a</failure></testcase>\
+             <testcase name=\"b\"/>"
+                .to_owned(),
+            "1 test",
+            vec![],
+        ),
+        (
+            "a printed todo in one that failed",
+            "<testcase name=\"a\"><system-out><skipped type=\"todo\"/></system-out><failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
+            "a todo after a closing tag of the output, in one that failed",
+            "<testcase name=\"a\"><system-out></system-out><skipped type=\"todo\"/></system-out><failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
         // Nothing tells it from the test's own.
         (
             "printed with its failure",
@@ -856,6 +879,11 @@ fn a_printed_flaky_attempt_excuses_no_failure() {
                 "{flaky}<system-out><testcase name=\"x\">said</testcase></system-out><failure/>"
             ),
             true,
+        ),
+        // With tags that do not nest, whose the failure is is not sure.
+        (
+            format!("{flaky}<system-out><br></system-out><failure/>"),
+            false,
         ),
         // As nextest writes it.
         (format!("<failure/>{flaky}"), true),
