@@ -137,9 +137,9 @@ impl RunResult {
     }
 
     /// Whether `check` ended well here and failed only for findings or a proof line nobody could
-    /// read. On the base commit such a run still shows which tests pass there and the pictures
-    /// it could list. A coverage report it did not leave, or two pictures of one name, is more
-    /// than that.
+    /// read, or for the findings report its tool did not leave. On the base commit such a run
+    /// still shows which tests pass there and the pictures it could list. A coverage report it did
+    /// not leave, or two pictures of one name, is more than that.
     pub(crate) fn only_unread(&self, check: &Check) -> bool {
         self.exit_code == Some(0)
             && matches!(self.why, Some(Why::Unread(_)))

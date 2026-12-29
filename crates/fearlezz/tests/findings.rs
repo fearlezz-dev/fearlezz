@@ -1335,7 +1335,7 @@ fn a_stored_pass_that_may_have_had_no_report_runs_once_more() {
 fn allowing_silence_or_no_longer_starts_the_check_over() {
     let repo = printing("sarif", "");
     let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
-    let run = |silent: bool| {
+    let say = |silent: bool| {
         let findings = format!(
             "inputs = [\"src/**\", \"report.txt\"]\nfindings = {{ read = \"sarif\", silent = {silent} }}"
         );
@@ -1343,6 +1343,9 @@ fn allowing_silence_or_no_longer_starts_the_check_over() {
             "fearlezz.toml",
             &config.replace("findings = \"sarif\"", &findings),
         );
+    };
+    let run = |silent: bool| {
+        say(silent);
         let out = repo.fz(&["run", "lint"]);
         assert_eq!(out.ok, silent, "{}\n{}", out.stdout, out.stderr);
         let all = format!("{}{}", out.stdout, repo.fz(&["--plan"]).stdout);
@@ -1351,6 +1354,12 @@ fn allowing_silence_or_no_longer_starts_the_check_over() {
     };
     assert!(!run(true));
     assert!(!run(false));
+    // Nothing is left to fix, so where the work stands no longer says so.
+    let stands = || repo.fz(&[]).stdout;
+    assert!(stands().contains("lint failed"), "{}", stands());
+    say(true);
+    assert!(!stands().contains("fail"), "{}", stands());
+    assert!(!stands().contains("fix lint"), "{}", stands());
     assert!(run(true));
 }
 
