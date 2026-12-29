@@ -101,7 +101,7 @@ pub(crate) fn execute(
             report = spec.read.left(&run, steps).then_some(Report::Left);
             spec.read.read(&run, steps, &spec.in_tests)
         };
-        let found = spec.levels.apply(&spec.tools, spec.defaults(found));
+        let found = spec.weighed(found);
         if !exit_ok && !found.is_empty() && !only_unrecorded {
             end = explained(spec, exit_code, reported, &unread, &run)?;
             // They say nothing of a picture that is missing.
