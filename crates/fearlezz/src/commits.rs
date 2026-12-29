@@ -37,6 +37,8 @@ pub(crate) struct Commits {
     types: Vec<String>,
     /// The base branch, whose merge base starts the commits judged locally.
     pub base: String,
+    /// The commit they start after, once a run holds it ([`crate::config::Config::hold_base`]).
+    pub base_held: Option<String>,
 }
 
 /// One message judged: the pull request title, or a commit by its short id.
@@ -52,6 +54,7 @@ impl Commits {
                 .types
                 .unwrap_or_else(|| TYPES.iter().map(|t| (*t).to_string()).collect()),
             base: base.to_string(),
+            base_held: None,
         }
     }
 
@@ -89,7 +92,10 @@ impl Commits {
                 subject: title,
             }]);
         }
-        let base = git.base_commit(&self.base)?;
+        let base = match &self.base_held {
+            Some(commit) => commit.clone(),
+            None => git.base_commit(&self.base)?,
+        };
         Ok(git
             .commits_since(&base)?
             .into_iter()

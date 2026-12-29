@@ -512,6 +512,12 @@ impl Ctx {
 /// The repository read, after tidying up what other commands left.
 fn prepared() -> Result<Ctx> {
     let ctx = ctx()?;
+    stop_idle(&ctx);
+    Ok(ctx)
+}
+
+/// Stops the services other checkouts left idle, with this checkout's `down`.
+fn stop_idle(ctx: &Ctx) {
     if ctx.config.env.up.is_some() {
         // No background process keeps watch, so each command tidies up after others.
         let env = ctx.env();
@@ -528,14 +534,16 @@ fn prepared() -> Result<Ctx> {
             }
         }
     }
-    Ok(ctx)
 }
 
-/// Proves this commit for CI. On GitHub Actions it finds ffmpeg when checks take pictures
-/// and names the pull request the event is for; it writes nothing to GitHub.
+/// Proves this commit for CI. On GitHub Actions it names the pull request the event is for; it
+/// writes nothing to GitHub. The base commit is held before anything of the change runs, and
+/// what the change's own commands get ready waits for [`ready_job`].
 fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> Result<bool> {
     let workflow = action::Workflow::read();
-    let mut ctx = prepared()?;
+    let mut ctx = ctx()?;
+    let base = ctx.git.base_commit(&ctx.config.base)?;
+    ctx.config.hold_base(base);
     if scheduled {
         ctx.config.scheduled = true;
         // A scheduled workflow that proves nothing must not stay green.
@@ -544,23 +552,6 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
                 "no check has schedule = true, so a scheduled run proves nothing; give the slow \
                  checks schedule = true, or remove the scheduled workflow"
             );
-        }
-    }
-    if workflow.actions
-        && needs_ffmpeg(&ctx.config)
-        && let Some(dir) = ffmpeg::on_runner()
-    {
-        let mut path = std::ffi::OsString::from(&dir);
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
-        #[expect(
-            unsafe_code,
-            reason = "the checks' own commands find the pinned ffmpeg through PATH"
-        )]
-        // SAFETY: Fearlezz runs no other thread yet, so nothing reads the environment while it
-        // changes.
-        unsafe {
-            std::env::set_var("PATH", path);
         }
     }
     let mut journal = Journal::in_memory("ci");
@@ -577,6 +568,32 @@ fn ci_run(proof: Option<PathBuf>, leg: Option<legs::Asked>, scheduled: bool) -> 
             leg,
         }),
     )
+}
+
+/// Gets the job of a CI run ready for its checks: stops idle services, and on GitHub Actions
+/// finds ffmpeg when checks take pictures. Both run commands the change names (its `down`, its
+/// `[env]` shell), so a run calls this only once the base commit, what it requires, the films its
+/// branch saved and the proof host it trusts are settled: such a command could move the branches
+/// or change the files those come from.
+fn ready_job(ctx: &Ctx, workflow: &action::Workflow) {
+    stop_idle(ctx);
+    if workflow.actions
+        && needs_ffmpeg(&ctx.config)
+        && let Some(dir) = ffmpeg::on_runner()
+    {
+        let mut path = std::ffi::OsString::from(&dir);
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        #[expect(
+            unsafe_code,
+            reason = "the checks' own commands find the pinned ffmpeg through PATH"
+        )]
+        // SAFETY: no check has started, and the only threads there can be still move the bytes
+        // of a program that ended (`process::read_fed`), which never read the environment.
+        unsafe {
+            std::env::set_var("PATH", path);
+        }
+    }
 }
 
 /// Prints the legs a matrix runs, as JSON for GitHub's `matrix.include`. A pull request leaves
