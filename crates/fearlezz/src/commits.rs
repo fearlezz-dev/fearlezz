@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use fearlezz_proof::floor::{Change, Name};
 use serde::Deserialize;
 
 use crate::findings::{Finding, Level};
@@ -36,6 +37,8 @@ pub(crate) struct Commits {
     types: Vec<String>,
     /// The base branch, whose merge base starts the commits judged locally.
     pub base: String,
+    /// The commit they start after, once a run holds it ([`crate::config::Config::hold_base`]).
+    pub base_held: Option<String>,
 }
 
 /// One message judged: the pull request title, or a commit by its short id.
@@ -51,7 +54,17 @@ impl Commits {
                 .types
                 .unwrap_or_else(|| TYPES.iter().map(|t| (*t).to_string()).collect()),
             base: base.to_string(),
+            base_held: None,
         }
+    }
+
+    /// How `head` lets more types pass.
+    pub(crate) fn widened(&self, head: &Commits) -> Option<Change> {
+        let more = head.types.iter().filter(|t| !self.types.contains(t));
+        Change::names(
+            "it takes more types",
+            more.cloned().map(Name::Added).collect(),
+        )
     }
 
     /// A stable text of what it checks, part of its inputs.
@@ -79,7 +92,10 @@ impl Commits {
                 subject: title,
             }]);
         }
-        let base = git.base_commit(&self.base)?;
+        let base = match &self.base_held {
+            Some(commit) => commit.clone(),
+            None => git.base_commit(&self.base)?,
+        };
         Ok(git
             .commits_since(&base)?
             .into_iter()

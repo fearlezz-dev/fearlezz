@@ -1,7 +1,7 @@
 //! The floor of a change's proof: the config of the commit where the branch left the base
 //! branch. A change may add proof but never take it away, so a full run at the final stage
 //! compares the change's config with that one. Proof is about behaviour, so the floor judges
-//! the checks, never which files they read.
+//! the checks, never which files they read, but for the code a check measures the coverage of.
 //!
 //! Each part of the base's config is taken apart field by field, so a field someone adds does not
 //! compile until they decide here whether it can weaken the proof.
@@ -10,16 +10,18 @@
     reason = "with `..` a new field would be forgotten without a word"
 )]
 
+use std::path::Path;
+
 use anyhow::Result;
 use fearlezz_proof::floor::{Change, Name, PAST, Part, Weakening, names_diff};
 use fearlezz_proof::review::Accept;
 
 use crate::base::{Bases, plain};
-use crate::config::{self, Builtin, Config, Env, Ports};
+use crate::config::{self, Builtin, Config, Env, Ports, Stage};
 use crate::coverage::Coverage;
-use crate::findings::Scope;
+use crate::findings::{Level, Scope};
 use crate::legs::Platform;
-use crate::lints::Tool;
+use crate::lints::{Exception, Lints, Tool};
 use crate::names::Named as _;
 use crate::state::Worktree;
 
@@ -137,26 +139,16 @@ impl Floor {
 /// folder stays, is gone.
 fn gone_with_its_folder(base: &Config, head: &Config, check: &config::Check) -> bool {
     let folder = check.command.dir.as_deref().unwrap_or(".");
-    base.fanned.iter().any(|(id, folders)| {
-        let named = if folder == "." {
-            check.id == *id
-        } else {
-            check.id == format!("{id}/{folder}")
-        };
-        named
-            && folders.iter().any(|f| f == folder)
-            && head
-                .fanned
-                .get(id)
-                .is_some_and(|now| !now.iter().any(|f| f == folder))
-    })
+    base.copied_from(check)
+        .and_then(|id| head.fanned.get(id))
+        .is_some_and(|now| !now.iter().any(|f| f == folder))
 }
 
 /// How `head` proves less than `base`: a check gone, running another command, at a later
 /// stage, reporting or reading findings otherwise, taking fewer pictures (see
 /// [`config::Pictures::weakenings`]), rules covering fewer of `files`, and new `no_proof` globs
 /// or dropped negations, each as the part and how, in the order found. Which files a check
-/// reads is only a speed hint, so it never weakens.
+/// reads is only a speed hint, so it weakens only what its coverage counts.
 fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Change)> {
     let Config {
         checks,
@@ -171,6 +163,8 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         // The branch itself: `head` says both below.
         base: _,
         base_written: _,
+        // What this run compares with, not what the config says.
+        base_held: _,
         // Both in `Config::proof_host` below.
         host: _,
         host_off: _,
@@ -180,6 +174,8 @@ fn weakenings(base: &Config, head: &Config, files: &[String]) -> Vec<(Part, Chan
         table: _,
         origins: _,
         fanned: _,
+        // In `lost_report` below.
+        shared_report: _,
     } = base;
     // A scheduled check has a floor too: its run proves the default branch on a schedule.
     let mut found: Vec<(Part, Change)> = checks
@@ -261,15 +257,7 @@ fn check_weakenings(
         command: _,
         stage,
         schedule,
-        needs:
-            config::Needs {
-                screen,
-                // Without what it needs its tests fail. Open (ROADMAP): unless they skip
-                // themselves.
-                services: _,
-                envtest: _,
-                preview: _,
-            },
+        needs: needed,
         // How it judges what it finds, in `findings` below.
         findings: _,
         tests,
@@ -278,10 +266,10 @@ fn check_weakenings(
         pictures,
         flaky_tests,
         generates,
-        // Its rules; the settings are a part of their own. Open (ROADMAP): `[commits]`.
+        // Its rules and commit types; the settings are a part of their own.
         builtin,
         on,
-        // A speed hint. Open (ROADMAP): coverage counts only the files it names.
+        // A speed hint, but for the files coverage counts, in `coverage` below.
         inputs: _,
         // Where and when it runs, never what.
         job: _,
@@ -291,9 +279,28 @@ fn check_weakenings(
     let mut found = Vec::new();
     let mut say = |how: Change| found.push((Part::Check(id.clone()), how));
     let Some(h) = head.checks.iter().find(|h| h.id == *id) else {
-        if !gone_with_its_folder(base, head, b) {
-            say("it is gone".into());
+        if gone_with_its_folder(base, head, b) {
+            // Its code may still be there, as part of a project above. A copy that is new for it is
+            // compared with nothing else, so how its lint tables judge is compared here.
+            let copies = head
+                .checks
+                .iter()
+                .filter(|c| head.copied_from(c) == base.copied_from(b))
+                .filter(|c| !base.checks.iter().any(|was| was.id == c.id));
+            for copy in copies {
+                // A project beside it may be another one, whose check may read more tables.
+                let above = copy.command.dir.as_deref().is_none_or(|dir| {
+                    let folder = b.command.dir.as_deref().unwrap_or(".");
+                    Path::new(folder).starts_with(dir)
+                });
+                found.extend(tables(base, b, copy, above));
+                let how = lost_report((base, b), (head, copy), files);
+                found.extend(how.map(|how| (Part::Check(id.clone()), how)));
+            }
+            found.extend(lost_code((base, b), head, None, files));
+            return found;
         }
+        say("it is gone".into());
         return found;
     };
     command(&b.command, &h.command)
@@ -306,21 +313,13 @@ fn check_weakenings(
         say("it runs on a schedule instead of for each change".into());
     }
     let base_stage = base.stages.name(*stage);
-    if head.stages.find(base_stage).is_none_or(|s| h.stage > s) {
+    if later((base, *stage), (head, h.stage)) {
         say(format!("it moves to a later stage than {base_stage}").into());
     }
     for how in findings(b, h) {
         say(how);
     }
-    // Leaving the simulator or a Linux display moves the check to a screen CI cannot
-    // record (this machine's window) or another system's runner.
-    if screen.owned() && std::mem::discriminant(screen) != std::mem::discriminant(&h.needs.screen) {
-        say(Change::replaced(
-            "it runs on another screen",
-            screen.describe(),
-            h.needs.screen.describe(),
-        ));
-    }
+    needs(needed, &h.needs).into_iter().for_each(&mut say);
     for how in pictures.weakenings(&h.pictures) {
         say(how);
     }
@@ -353,14 +352,101 @@ fn check_weakenings(
     {
         say("it names other test files".into());
     }
+    found.extend(tables(base, b, h, true));
+    found.extend(coverage((base, b), (head, h), files));
+    if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
+        found.extend(settings(br.weakenings(hr, files)));
+    }
+    if let (Some(Builtin::Commits(bc)), Some(Builtin::Commits(hc))) = (builtin, &h.builtin) {
+        let more = bc.widened(hc);
+        found.extend(more.map(|how| (Part::Setting("commits.types".into()), how)));
+    }
+    found
+}
+
+/// How the findings report that the base's check `b`, gone with its folder, had to leave is no
+/// longer asked of `copy`, a new copy of the same check. Only of one that surely follows it: the
+/// table every copy shares no longer asks for the report, or the new folder took the old project
+/// in or lies in it. Another one that says so itself may be a project of its own.
+fn lost_report(
+    (base, b): (&Config, &config::Check),
+    (head, copy): (&Config, &config::Check),
+    files: &[String],
+) -> Option<Change> {
+    if !b.always_reports() || copy.always_reports() {
+        return None;
+    }
+    let shared = |config: &Config| {
+        base.copied_from(b)
+            .is_some_and(|id| config.shared_report.contains(id))
+    };
+    // At the root every folder lies in the old one, which says nothing.
+    let follows = b.command.dir.as_deref().is_some_and(|was| {
+        let now = copy.command.dir.as_deref();
+        let took_in = now.is_none_or(|now| Path::new(was).starts_with(now))
+            && files.iter().any(|f| Path::new(f).starts_with(was));
+        took_in || now.is_some_and(|now| Path::new(now).starts_with(was))
+    });
+    (follows || shared(base) && !shared(head)).then(|| {
+        if copy.findings.is_some() {
+            "its tool may leave no findings report".into()
+        } else {
+            "it no longer reports findings".into()
+        }
+    })
+}
+
+/// How the lint tables of the head's check `h` judge its findings and its untested lines more
+/// mildly than those of the base's check `b`, with the tables only `h` reads if `more` says so.
+fn tables(base: &Config, b: &config::Check, h: &config::Check, more: bool) -> Vec<(Part, Change)> {
+    let mut found = Vec::new();
     if let (Some(bf), Some(hf)) = (&b.findings, &h.findings) {
         for tool in bf.tools.iter().filter(|t| hf.tools.contains(t)) {
             found.extend(settings(bf.levels.weakenings(&hf.levels, *tool)));
         }
+        let read = hf.tools.iter().filter(|t| more || bf.tools.contains(t));
+        let read: Vec<Tool> = read.copied().collect();
+        found.extend(exceptions(base, b, bf, (&hf.levels, &read)));
     }
-    found.extend(coverage(b, h));
-    if let (Some(Builtin::Rules(br)), Some(Builtin::Rules(hr))) = (builtin, &h.builtin) {
-        found.extend(settings(br.weakenings(hr, files)));
+    if let (Some(was), Some(now)) = (&b.coverage, &h.coverage) {
+        let table = [Tool::Coverage];
+        found.extend(settings(was.levels.weakenings(&now.levels, Tool::Coverage)));
+        let now = (&now.levels, &table[..]);
+        let new = was
+            .levels
+            .exceptions(&table, Level::Gate, now, |_, _| false);
+        found.extend(new.iter().map(exception));
+    }
+    found
+}
+
+/// What the head's check no longer gets of what the base's `needs`.
+fn needs(b: &config::Needs, h: &config::Needs) -> Vec<Change> {
+    let config::Needs {
+        screen,
+        services,
+        envtest,
+        preview,
+    } = b;
+    let mut found = Vec::new();
+    // Leaving the simulator or a Linux display moves the check to a screen CI cannot
+    // record (this machine's window) or another system's runner.
+    if screen.owned() && std::mem::discriminant(screen) != std::mem::discriminant(&h.screen) {
+        found.push(Change::replaced(
+            "it runs on another screen",
+            screen.describe(),
+            h.screen.describe(),
+        ));
+    }
+    // Tests that find nothing to run against may skip themselves.
+    for (needed, still, what) in [
+        (*services, h.services, "the services of [env]"),
+        (*envtest, h.envtest, "the envtest binaries"),
+        (*preview, h.preview, "the preview"),
+    ] {
+        if needed && !still {
+            found.push(format!("it no longer gets {what}").into());
+        }
     }
     found
 }
@@ -413,6 +499,7 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                 tools,
                 level,
                 exits,
+                silent,
                 // Compared per table, with the checks that share it.
                 levels: _,
                 // What a finding says.
@@ -427,13 +514,16 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     hf.read.name(),
                 ));
             }
-            // Another reader brings its own exit codes, and is named already.
+            // Another reader brings its own of these, and is named already.
             if *read == hf.read {
                 let more = hf.exits.difference(exits);
                 found.extend(Change::names(
                     "its tool may end with more exit codes when it reports problems",
                     more.map(|code| Name::Added(code.to_string())).collect(),
                 ));
+                if !silent && hf.silent {
+                    found.push("its tool may leave no findings report".into());
+                }
             }
             for tool in tools.iter().filter(|t| !hf.tools.contains(t)) {
                 found.push(
@@ -460,6 +550,14 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
                     )
                     .into(),
                 ),
+                // Every tool can say what blocks.
+                (None, Some(now)) if now < Level::Gate => found.push(
+                    format!(
+                        "its findings newly all get one level below gate ({})",
+                        now.name()
+                    )
+                    .into(),
+                ),
                 _ => {}
             }
         }
@@ -477,15 +575,84 @@ fn findings(b: &config::Check, h: &config::Check) -> Vec<Change> {
     found
 }
 
+/// The entries the lint tables `h`, read in the order named, have beyond those of the base's check
+/// `check` that give findings a lower level than they could have: each rule as a part of its own,
+/// but a table new to the check as one weakening of it.
+fn exceptions(
+    base: &Config,
+    check: &config::Check,
+    b: &config::FindingsSpec,
+    h: (&Lints, &[Tool]),
+) -> Vec<(Part, Change)> {
+    let unset = b.level.unwrap_or(Level::Gate);
+    let turned_on = |tool, rule: &str| base.settings.turn_on(tool, rule);
+    let (new, more): (Vec<Exception>, Vec<Exception>) = b
+        .levels
+        .exceptions(&b.tools, unset, h, turned_on)
+        .into_iter()
+        .partition(|e| e.table_is_new);
+    let mut found: Vec<(Part, Change)> = more.iter().map(exception).collect();
+    for table in new.chunk_by(|a, b| a.tool == b.tool) {
+        let Some(tool) = table.first().map(|e| e.tool.name()) else {
+            continue;
+        };
+        let mut levels: std::collections::BTreeMap<_, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for e in table {
+            levels.entry(e.now).or_default().push(&e.rule);
+        }
+        // The lowest first, each with its number, so none is left unsaid.
+        let levels: Vec<String> = levels
+            .iter()
+            .map(|(level, rules)| {
+                let named = rules.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+                let more = match rules.len().saturating_sub(5) {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                format!("{}: {named}{more}", level.name())
+            })
+            .collect();
+        let how = format!(
+            "its findings newly get levels from [lints.{tool}] that may be below their own ({})",
+            levels.join("; ")
+        );
+        found.push((Part::Check(check.id.clone()), how.into()));
+    }
+    found
+}
+
+/// A lint table's entry that lowers its rule, as a part of its own.
+fn exception(e: &Exception) -> (Part, Change) {
+    let path = format!("lints.{}.{}", e.tool.name(), e.rule);
+    (Part::Setting(path), e.how())
+}
+
+/// `src/a.rs and 2 more files`, or nothing when there is none.
+pub(crate) fn some_files<'f>(mut files: impl Iterator<Item = &'f String>) -> Option<String> {
+    let first = files.next()?;
+    Some(match files.count() {
+        0 => first.clone(),
+        1 => format!("{first} and 1 more file"),
+        n => format!("{first} and {n} more files"),
+    })
+}
+
 /// What the head's check measures of coverage less than the base's: none at all, another
-/// report format, a lower target, or a lower level for `[lints.coverage]`.
-fn coverage(b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
+/// report, a lower target, or fewer of `files`: its inputs leave them out, or a check newly says
+/// it generates them. Which files are tests and which need no proof is compared for itself.
+fn coverage(
+    (base, b): (&Config, &config::Check),
+    (head, h): (&Config, &config::Check),
+    files: &[String],
+) -> Vec<(Part, Change)> {
     let part = || Part::Check(b.id.clone());
     let Some(Coverage {
         read,
         target,
-        levels,
-        // From every check's `generates`. Open (ROADMAP): naming more takes them out of here.
+        // In `tables` above.
+        levels: _,
+        // From every check's `generates`, by `leaves_out` below.
         generated: _,
     }) = &b.coverage
     else {
@@ -494,19 +661,158 @@ fn coverage(b: &config::Check, h: &config::Check) -> Vec<(Part, Change)> {
     let Some(now) = &h.coverage else {
         return vec![(part(), "it no longer measures coverage".into())];
     };
+    let mut found = Vec::new();
     if read.name() != now.read.name() {
         let (is, was) = (now.read.name(), read.name());
         let how = format!("it reads its coverage as {is} instead of {was}");
-        return vec![(part(), how.into())];
+        found.push((part(), how.into()));
+    } else if read.report() != now.read.report() {
+        let how = Change::replaced(
+            "its coverage report is another one",
+            read.report(),
+            now.read.report(),
+        );
+        found.push((part(), how));
     }
-    let mut found = Vec::new();
     if now.target < *target {
         let (was, is) = (format!("{target}%"), format!("{}%", now.target));
         let how = Change::replaced("its coverage target is lower", was, is);
         found.push((part(), how));
     }
-    found.extend(settings(levels.weakenings(&now.levels, Tool::Coverage)));
+    found.extend(lost_code((base, b), head, Some(h), files));
     found
+}
+
+/// Whether `check` reads the whole tree but what needs no proof, as one without inputs of its own.
+fn reads_all(check: &config::Check) -> bool {
+    check.inputs.patterns().first().is_some_and(|p| p == "**")
+}
+
+/// Whether the coverage of `check` counts `file` when its report names it.
+fn counts(check: &config::Check, file: &str) -> bool {
+    check.reads(file)
+        && check
+            .coverage
+            .as_ref()
+            .is_some_and(|by| !by.leaves_out(file))
+}
+
+/// Whether `config`'s check `check` measures `file`, as far as its config tells: one that reads
+/// the whole tree says nothing of what it measures, which is its folder's code, but for the
+/// projects its other copies measure.
+fn measures(config: &Config, check: &config::Check, file: &str) -> bool {
+    let below = |dir: &str| Path::new(file).starts_with(dir);
+    let its_own = || {
+        check.command.dir.as_deref().is_none_or(below)
+            && !config.nested_copies(check).into_iter().any(below)
+    };
+    counts(check, file) && (!reads_all(check) || its_own())
+}
+
+/// Whether the stage `now` of `head` comes after the stage `was` of `base`, or `head` has none of
+/// its name.
+fn later((base, was): (&Config, Stage), (head, now): (&Config, Stage)) -> bool {
+    let was = head.stages.find(base.stages.name(was));
+    was.is_none_or(|was| now > was)
+}
+
+/// Whether `copy` measures no less than `like`, a check whose code it takes over: the same way,
+/// with the same to run against, as often and by the same bar. A copy that is new is compared
+/// with nothing else, but for its lint tables when the check of its code went with its folder.
+fn proves_as_much(
+    (config, like): (&Config, &config::Check),
+    (head, copy): (&Config, &config::Check),
+) -> bool {
+    let (Some(was), Some(now)) = (&like.coverage, &copy.coverage) else {
+        return false;
+    };
+    let there = config::Command {
+        dir: copy.command.dir.clone(),
+        ..like.command.clone()
+    };
+    command(&there, &copy.command).is_empty()
+        && needs(&like.needs, &copy.needs).is_empty()
+        && now.read.name() == was.read.name()
+        && now.read.report() == was.read.report()
+        && now.target >= was.target
+        && (like.schedule || !copy.schedule)
+        && !later((config, like.stage), (head, copy.stage))
+        && like.on.iter().all(|platform| copy.on.contains(platform))
+}
+
+/// Which of `files` the base's check `b` measures and `head` no longer does: neither the same
+/// check `h`, if it is still there, nor another copy its `each` makes that proves as
+/// much, or measured it before by a target no lower than that of `b`.
+fn lost_code(
+    (base, b): (&Config, &config::Check),
+    head: &Config,
+    h: Option<&config::Check>,
+    files: &[String],
+) -> Vec<(Part, Change)> {
+    let Some(Coverage { read, .. }) = &b.coverage else {
+        return Vec::new();
+    };
+    // One that first gets `each` has its copies only now.
+    let copied = base
+        .copied_from(b)
+        .or_else(|| h.and_then(|h| head.copied_from(h)));
+    // What `h` proves less than `b` is named for itself.
+    let like = h.map_or((base, b), |h| (head, h));
+    let copies: Vec<&config::Check> = head
+        .checks
+        .iter()
+        .filter(|c| copied.is_some() && head.copied_from(c) == copied)
+        .filter(|c| h.is_none_or(|h| h.id != c.id))
+        .collect();
+    // A check may measure code beside its folder, but not in a project that only now has a copy of
+    // its own to run it.
+    let nested = base.nested_copies(b);
+    let itself = |h: &config::Check, file: &str| {
+        let split_off = |dir: &&str| !nested.contains(dir) && Path::new(file).starts_with(dir);
+        counts(h, file) && !(reads_all(h) && head.nested_copies(h).iter().any(split_off))
+    };
+    // A copy that measured the file before is compared with itself, and only its target with
+    // that of the check that measured it too.
+    let target = |c: &config::Check| c.coverage.as_ref().map(|by| by.target);
+    let before = |c: &config::Check, file: &str| {
+        let was = base.checks.iter().find(|was| was.id == c.id);
+        was.is_some_and(|was| measures(base, was, file) && !was.is_test(file))
+            && target(c) >= target(b)
+    };
+    let still = |file: &str| {
+        h.is_some_and(|h| itself(h, file))
+            || copies
+                .iter()
+                .filter(|c| measures(head, c, file) && !c.is_test(file))
+                .any(|c| before(c, file) || proves_as_much(like, (head, c)))
+    };
+    // Named for itself, as a new glob of `no_proof`.
+    let exempted = |file: &str| {
+        h.is_none_or(reads_all) && head.no_proof.is_match(file) && !base.no_proof.is_match(file)
+    };
+    // By the check that generates them, those no check does first.
+    let mut lost: std::collections::BTreeMap<Option<&str>, Vec<&String>> =
+        std::collections::BTreeMap::new();
+    for file in files
+        .iter()
+        .filter(|f| read.may_name(f) && !b.is_test(f) && !exempted(f))
+        .filter(|f| measures(base, b, f) && !still(f))
+    {
+        let by = head.checks.iter().find(|c| c.generated(file));
+        lost.entry(by.map(|c| c.id.as_str()))
+            .or_default()
+            .push(file);
+    }
+    lost.into_iter()
+        .filter_map(|(by, files)| {
+            let files = some_files(files.into_iter())?;
+            let by = by.map_or(String::new(), |id| {
+                format!(", which {id} says it generates")
+            });
+            let how = format!("its coverage no longer counts {files}{by}");
+            Some((Part::Check(b.id.clone()), how.into()))
+        })
+        .collect()
 }
 
 /// Weakenings of parts of the config other than a check, each as its path and how.

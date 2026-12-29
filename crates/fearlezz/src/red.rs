@@ -106,7 +106,7 @@ pub(crate) fn run(
     let name = format!("-red-{name}");
     let mut over = base.overlay(&wt.git, config, &name, overlay)?;
     let result = on_base(store, check, (&base, &mut over), stage, env)?;
-    let red = if passed_on_base(&result) {
+    let red = if passed_on_base(check, &result) {
         let tests = names(result.cases.iter().filter(|c| {
             (!c.failed || c.flaky) && files.iter().any(|f| crate::counts::is_from(c, f))
         }));
@@ -126,7 +126,7 @@ pub(crate) fn run(
             tests.retain(|t| !passes_once(&result, t));
             tests
         };
-        if plain.outcome == Outcome::Failed {
+        if plain.outcome == Outcome::Failed && !plain.only_unread(check) {
             tests.retain(|t| !fails(&plain, t));
             if tests.is_empty() {
                 shown(files, Verdict::BaseFails, Vec::new(), Some(plain.log))
@@ -208,12 +208,13 @@ fn fails(run: &RunResult, name: &str) -> bool {
         .any(|c| c.name == name && c.failed && !c.flaky)
 }
 
-/// Whether the check passed on the base commit for red before green: it passed, or its runner
-/// exited 0 and it failed only for tests that passed on a rerun. Such a test passes there too,
-/// so it does not show the change.
-fn passed_on_base(run: &RunResult) -> bool {
+/// Whether the check passed on the base commit for red before green: it passed, its runner
+/// exited 0 and it failed only for tests that passed on a rerun, or only what it left could not
+/// be read. The change's tests pass there too then, so they do not show the change.
+fn passed_on_base(check: &Check, run: &RunResult) -> bool {
     let mut failed = run.cases.iter().filter(|c| c.failed).peekable();
     run.outcome == Outcome::Passed
+        || run.only_unread(check)
         || (run.exit_code == Some(0)
             && run.tests.is_some_and(|n| n > 0)
             && failed.peek().is_some()

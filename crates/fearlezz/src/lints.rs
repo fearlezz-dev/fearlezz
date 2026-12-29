@@ -101,9 +101,55 @@ impl Named for Tool {
     ];
 }
 
+/// Whether Ruff's selector `family` selects `rule`: its letters are a linter's whole name, so `B`
+/// selects `B006` and not `BLE001`, but for Pylint's, whose `PL` holds `PLC`, `PLE` and others.
+pub(crate) fn ruff_selects(family: &str, rule: &str) -> bool {
+    family == "ALL"
+        || rule.strip_prefix(family).is_some_and(|rest| {
+            let digit = |c: Option<char>| c.is_none_or(|c| c.is_ascii_digit());
+            family == "PL" || digit(rest.chars().next())
+        })
+}
+
 impl Tool {
     pub(crate) fn parse(name: &str) -> Result<Tool> {
         Tool::named(name).map_err(|names| anyhow!("no lint tool \"{name}\"; tools are {names}"))
+    }
+
+    /// Whether a rule the tool's table does not name may still report, given the `rules` it
+    /// names. Not for a tool whose file, as Fearlezz writes it, runs the listed rules alone, but
+    /// for a rule of a family the table turns on whole, and what the tool always says.
+    fn runs_unlisted(self, rule: &str, rules: &BTreeMap<String, Level>) -> bool {
+        let on = |name: &str| rules.get(name).is_some_and(|level| level.is_on());
+        match self {
+            Tool::Ruff => {
+                matches!(rule, "invalid-syntax" | "E999")
+                    || rules
+                        .iter()
+                        .any(|(family, level)| level.is_on() && ruff_selects(family, rule))
+            }
+            Tool::Golangci => rule == "typecheck",
+            Tool::Biome => rule.split_once('/').is_some_and(|(group, _)| {
+                on(&format!("{group}/recommended")) || on(&format!("{group}/all"))
+            }),
+            Tool::Oxlint => false,
+            // They run what they turn on by default, or what the project's own file does.
+            Tool::Clippy
+            | Tool::Rustc
+            | Tool::Dart
+            | Tool::Eslint
+            | Tool::Ktlint
+            | Tool::Detekt
+            | Tool::Coverage
+            | Tool::Fearlezz => true,
+        }
+    }
+
+    /// Whether a finding whose rule this tool's table names may be named by `other`'s too: two
+    /// tables of tools that report a rule by its bare name.
+    fn names_rules_as(self, other: Tool) -> bool {
+        let bare = |tool| !matches!(tool, Tool::Clippy | Tool::Oxlint);
+        self == other || bare(self) && bare(other)
     }
 
     /// The rule's name in this tool's table, when a reported rule id belongs to this tool.
@@ -138,6 +184,31 @@ impl Tool {
             | Tool::Fearlezz => reported.to_string(),
         };
         Some(name)
+    }
+}
+
+/// An entry of a lint table that gives a rule's findings a lower level than they could have
+/// without it.
+pub(crate) struct Exception {
+    pub tool: Tool,
+    pub rule: String,
+    pub now: Level,
+    was: Level,
+    /// The check did not read the tool's table before, or there was none.
+    pub table_is_new: bool,
+    /// The table had it, but another one decided.
+    moved: bool,
+}
+
+impl Exception {
+    /// How it weakens its rule.
+    pub(crate) fn how(&self) -> Change {
+        let (now, was) = (self.now.name(), self.was.name());
+        if self.moved {
+            format!("it now decides at {now}, before the table that said {was}").into()
+        } else {
+            format!("it is added at {now}, and without it a finding may be a {was}").into()
+        }
     }
 }
 
@@ -235,6 +306,58 @@ impl Lints {
                 Some((format!("lints.{}.{rule}", tool.name()), how))
             })
             .collect()
+    }
+
+    /// The entries `head`, whose tables `read` names in order, has beyond these, of the tables
+    /// `tools` names in order, that give findings a level below what they could have here: what
+    /// another table said, else `unset`, the highest level a finding no table names can have.
+    /// `turned_on` says whether the settings here turn on a tool's rule beside its table. One this
+    /// table names itself is for [`Lints::weakenings`].
+    pub(crate) fn exceptions(
+        &self,
+        tools: &[Tool],
+        unset: findings::Level,
+        (head, read): (&Lints, &[Tool]),
+        turned_on: impl Fn(Tool, &str) -> bool,
+    ) -> Vec<Exception> {
+        let entry = |lints: &Lints, tools: &[Tool], of: Tool, rule: &str| {
+            tools
+                .iter()
+                .filter(|t| t.names_rules_as(of))
+                .find_map(|t| Some((*t, *lints.of(*t)?.get(rule)?)))
+        };
+        let mut found = Vec::new();
+        for &tool in read {
+            let had = tools.contains(&tool).then(|| self.of(tool)).flatten();
+            for (rule, &now) in head.of(tool).into_iter().flatten() {
+                // A table read before this one decides.
+                if entry(head, read, tool, rule).is_none_or(|(t, _)| t != tool) {
+                    continue;
+                }
+                let was = match entry(self, tools, tool, rule) {
+                    Some((_, was)) => was,
+                    None if had.is_some_and(|rules| {
+                        !turned_on(tool, rule) && !tool.runs_unlisted(rule, rules)
+                    }) =>
+                    {
+                        continue;
+                    }
+                    None => Level(Some(unset)),
+                };
+                let named = had.and_then(|rules| rules.get(rule));
+                if now < was && named.is_none_or(|own| *own <= now) {
+                    found.push(Exception {
+                        tool,
+                        rule: rule.clone(),
+                        now,
+                        was,
+                        table_is_new: had.is_none(),
+                        moved: named.is_some(),
+                    });
+                }
+            }
+        }
+        found
     }
 
     /// A stable text of the tables, part of the inputs of checks that read them.

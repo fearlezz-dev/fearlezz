@@ -78,7 +78,7 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
       return { ...next, notes: (state.notes ?? []).map((n) => now.get(n.id) ?? n) };
     }
     case "review":
-      return { ...next, review: change.review ?? null };
+      return { ...next, review: change.review ?? null, what_for: change.what_for ?? null };
     case "waiting":
       return { ...next, waiting: change.waiting };
     case "closed":
@@ -91,20 +91,28 @@ export function applyWork(state: Snapshot, seq: number, change: WorkChange): Sna
 }
 
 /** The work after what a person said of its pictures: first every looks right on those taken back
- * goes, or only the one a person took back of their own, then the new verdicts are kept, each in place of one on the same content. */
+ * goes, or only the one or all a person took back of their own, then the new verdicts are kept, each in place of one on the same content. */
 function withSaid(state: Snapshot, said: Said): Snapshot {
   const of = (o: { check: string; picture: string }) => `${o.check}/${o.picture}`;
   const back = new Set((said.withdrawn ?? []).map(of));
   const undone = new Set((said.undone ?? []).map((v) => `${of(v)} ${v.key} ${v.by}`));
+  // All of a person's own on a picture, with their early yeses on it or that lean on it.
+  const mine = new Set((said.mine ?? []).map((m) => `${of(m)} ${m.by}`));
+  const theirs = (o: { check: string; picture: string; by: string }) => mine.has(`${of(o)} ${o.by}`);
   const given = new Set((said.verdicts ?? []).map((v) => `${of(v)} ${v.key}`));
   // Looks right resolved the notes made on its picture, and the others on it let go of it.
   const resolved = new Set((said.resolved ?? []).map((n) => n.id));
   const narrowed = new Map((said.narrowed ?? []).map((n) => [n.id, n]));
   return {
     ...state,
-    verdicts: [...(state.verdicts ?? []).filter((o) => !back.has(of(o)) && !given.has(`${of(o)} ${o.key}`) && !undone.has(`${of(o)} ${o.key} ${o.by}`)), ...(said.verdicts ?? [])],
-    ...(back.size
-      ? { early: (state.early ?? []).filter((o) => !back.has(of(o)) && !(o.looked && back.has(of({ check: o.check, picture: o.looked })))) }
+    verdicts: [...(state.verdicts ?? []).filter((o) => !back.has(of(o)) && !given.has(`${of(o)} ${o.key}`) && !undone.has(`${of(o)} ${o.key} ${o.by}`) && !theirs(o)), ...(said.verdicts ?? [])],
+    ...(back.size || mine.size
+      ? {
+          early: (state.early ?? []).filter((o) => {
+            const on = [o, ...(o.looked ? [{ ...o, picture: o.looked }] : [])];
+            return !on.some((p) => back.has(of(p)) || theirs(p));
+          }),
+        }
       : {}),
     ...(resolved.size || narrowed.size
       ? { notes: (state.notes ?? []).filter((n) => !resolved.has(n.id)).map((n) => narrowed.get(n.id) ?? n) }

@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import type {
   AskKind,
+  AskedStanding,
+  AskedStands,
   Home,
   Live,
   Merging,
@@ -70,6 +72,12 @@ function passed(id: string, extra: Partial<Check> = {}): Check {
 function run(id: string, head: string, state: Run["state"], checks: RunCheck[], source: Source = ci("linux", 1201), opened = NOW - 240): Run {
   return { id, head, base: "main", source, state, opened, checks };
 }
+
+/** Where a part of what was asked stands, by its one link: the check, the name and why. */
+const stands = (standing: AskedStanding, link?: [string, string, string]): AskedStands => ({
+  standing,
+  ...(link ? { links: [{ link: { check: link[0], name: link[1] }, standing, why: link[2] }] } : {}),
+});
 
 /** Every check passed, `changes` replacing some. */
 const allPassed = (changes: Record<string, Partial<RunCheck>> = {}): RunCheck[] =>
@@ -511,6 +519,17 @@ export const SHARED: World = (() => {
   return { ...world, files };
 })();
 
+/** What was asked before CI started: the host has each part stand on nothing already. */
+const ASKED_EARLY: NonNullable<Snapshot["what_for"]> = {
+  head: HEAD,
+  purpose: "A profile saves on its own, so nobody loses what they typed",
+  parts: [
+    { text: "The form saves as you type", stands: stands("nothing", ["tests", "profile::saves_as_you_type", "its check has not ended yet"]) },
+    { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("nothing", ["ee-page-look", "profile/mobile/*", "its check has not ended yet"]) },
+    { text: "It works on paper too", dropped: "it needs its own change" },
+  ],
+};
+
 export const WORK: Record<string, { path?: string; world: World }> = {
   connecting: { world: {} },
   gone: { world: { gone: "This work is not here." } },
@@ -627,9 +646,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
   "proof-limits": {
     world: {
       viewer: WRITER,
-      // Only the work page's own tests say what was asked yet; the host does not send it.
-      live: Object.assign(
-        live(
+      live: live(
           snapshot(
             [
               {
@@ -652,19 +669,42 @@ export const WORK: Record<string, { path?: string; world: World }> = {
               run("r2", HEAD, "done", allPassed()),
               earlierRun,
             ],
-            { review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }) },
+            {
+              review: review("approved", "Proven at 8f3c2a1, with nothing to review", { merging: { kind: "ready" } }),
+              what_for: {
+                head: HEAD,
+                purpose: "A profile saves in one step, and says so",
+                parts: [
+                  { text: "The form saves without a second page", stands: stands("weak", ["tests", "profile::saves_in_one_step", "it passes without the change too"]) },
+                  { text: "It says when it saved", stands: stands("nothing") },
+                ],
+              },
+            },
           ),
         ),
-        { asked: {
-          purpose: "A profile saves in one step, and says so",
-          parts: [
-            { text: "The form saves without a second page", standing: "weak", why: "its test passes without the change too" },
-            { text: "It says when it saved", standing: "nothing" },
-          ],
-        } },
-      ),
     },
   },
+  // Every way a part of what was asked can stand, with old words and a dropped part, beside
+  // pictures that wait.
+  asked: {
+    world: (() => {
+      const world = structuredClone(changesWorld());
+      const pictures = ["light", "dark"].map((theme) => `ee-page-look/profile/mobile/${theme}.png`);
+      (world.live as Snapshot).what_for = {
+        head: HEAD,
+        purpose: "A profile saves on its own, so nobody loses what they typed",
+        parts: [
+          { text: "The form saves as you type", stands: stands("shown", ["tests", "profile::saves_as_you_type", "it fails without the change and passes with it"]) },
+          { text: "The page says when it saved", was: ["A box says when it saved"], stands: stands("waits", ["ee-page-look", "profile/mobile/*", "2 pictures to look at"]), pictures },
+          { text: "A lost connection keeps the words", stands: stands("weak", ["tests/ee", "host::a_note_on_a_profile_with_a_very_long_name_stays_with_its_picture_across_pushes", "it passes without the change too"]) },
+          { text: "An admin can turn it off", stands: stands("nothing") },
+          { text: "It works on paper too", dropped: "it needs its own change" },
+        ],
+      };
+      return world;
+    })(),
+  },
+  "asked-no-runs": { world: { viewer: WRITER, live: live(snapshot([], { what_for: ASKED_EARLY })) } },
   "ready-to-merge": { world: mergeWorld({ kind: "ready" }) },
   draft: { world: draftWorld() },
   merging: { world: mergeWorld({ kind: "asked" }) },
@@ -842,6 +882,13 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       viewer: WRITER,
       files: FILES,
       live: live(snapshot([run("l1", HEAD, "done", looked(allPassed()), { kind: "local", login: "claude" }, NOW - 60)])),
+    },
+  },
+  // One without pictures, so what was asked, which only CI can show, is in sight.
+  "asked-local": {
+    world: {
+      viewer: WRITER,
+      live: live(snapshot([run("l1", HEAD, "done", allPassed(), { kind: "local", login: "claude" }, NOW - 60)], { what_for: ASKED_EARLY })),
     },
   },
   // The check failed on the base, so every picture is new; proved in legs whose job, as on

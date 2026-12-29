@@ -24,6 +24,11 @@ impl FakeGitHub {
         FakeGitHub { url, requests }
     }
 
+    /// Every request it took.
+    pub(crate) fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+
     /// Every request that would change something on GitHub.
     pub(crate) fn writes(&self) -> Vec<Request> {
         self.requests

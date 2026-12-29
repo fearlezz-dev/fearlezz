@@ -317,6 +317,46 @@ pub(crate) fn an_early_yes_taken_back_counts_no_more() {
     assert!(page(212)["early"].is_null(), "nothing of it stays");
 }
 
+pub(crate) fn undoing_ones_last_takes_ones_own_early_yeses_too() {
+    let (writer, other) = (session("writer"), session("early-counted"));
+    let (card, list): (&[&str], &[&str]) = (&["button", "title"], &["button"]);
+    let (look, files) = two_stills((b"mine card", card), (b"mine list", list));
+    let undo = |run: &str, cookie: &str, picture: &str| {
+        let back = json!({"check": "screens", "picture": picture, "say": "take_back", "own": true, "mine": true});
+        let answer = say(run, "said", Some(cookie), &[], &json!({ "said": [back] }));
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(answer.json()["refused"], json!([]), "{}", answer.text());
+    };
+    let standing = |pull: u64| {
+        let review = page(pull)["review"].clone();
+        let pictures = review["pictures"].as_array().unwrap().clone();
+        ["card/light.png", "list/light.png"].map(|name| {
+            let found = pictures.iter().find(|p| p["name"] == name).unwrap();
+            found["standing"].as_str().unwrap().to_owned()
+        })
+    };
+    let job = Job::local(REPO, "early/undo-mine", &cli_token("writer"));
+    let run = proven(&job, &look, &files, &json!({}));
+    yes(&run, &writer);
+    assert_eq!(
+        yes_by_looking_at_the_card(&run, &writer).status,
+        201,
+        "the list by its card"
+    );
+    let ci = Job::pull(REPO, 225, "early/undo-mine").at(&commit("e225"), 225);
+    let run = proven(&ci, &look, &files, &json!({}));
+    assert_eq!(standing(225), ["looks_right", "looks_right"], "both count");
+
+    // Another person's Undo leaves the writer's.
+    undo(&run, &other, "card/light.png");
+    assert_eq!(standing(225), ["looks_right", "looks_right"], "not theirs");
+    // The writer's own takes the early yes on the card, and the one that leans on it.
+    yes(&run, &writer);
+    undo(&run, &writer, "card/light.png");
+    assert_eq!(standing(225), ["waits", "waits"], "none comes back");
+    assert!(page(225)["early"].is_null(), "nothing of them stays");
+}
+
 pub(crate) fn a_note_outweighs_an_early_yes() {
     let writer = session("writer");
     let run = local("early/noted", b"noted before", b"noted after");

@@ -31,6 +31,9 @@ pub(crate) struct Config {
     /// The branch a change is compared against. For the change's own config that is the one
     /// its base branch says, see [`Config::compare_with`]; `base_written` is what it says.
     pub base: String,
+    /// The commit the change left `base` at, once a run holds it: see
+    /// [`Config::hold_base`].
+    pub base_held: Option<String>,
     /// `base` as the config writes it, `main` when it does not.
     pub base_written: String,
     pub env: Env,
@@ -56,6 +59,9 @@ pub(crate) struct Config {
     /// The project folders of each check with `each`, by its id (`.` the root): a check of a
     /// folder that is no longer a project goes with it, which never weakens the proof.
     pub fanned: BTreeMap<String, Vec<String>>,
+    /// The checks with `each` whose own table asks its tool for a findings report, by id, whatever
+    /// the table of one folder says beside it.
+    pub shared_report: BTreeSet<String>,
 }
 
 /// What makes a checkout usable and runs its services. Every part is optional; a project
@@ -587,6 +593,8 @@ pub(crate) struct FindingsSpec {
     /// The exit codes its tool ends with when it reported problems. Any other failing exit is a
     /// crash, whatever it reported before.
     pub exits: BTreeSet<u8>,
+    /// Its tool may leave no report when it found nothing. Otherwise a run without one fails.
+    pub silent: bool,
 }
 
 impl FindingsSpec {
@@ -621,7 +629,8 @@ impl FindingsSpec {
     }
 
     /// Part of the inputs of the check: another reader, scope or default is another proof.
-    /// The lint tables are a part of their own.
+    /// The lint tables are a part of their own. `silent` is none: what a person said of the
+    /// check's pictures holds, and each result says whether its tool left a report.
     pub(crate) fn judged(&self) -> impl fmt::Debug + '_ {
         (
             &self.read,
@@ -637,7 +646,8 @@ impl FindingsSpec {
 /// `findings = "cargo"`, or
 /// `findings = { read = "cargo", on = "everywhere", lints = ["clippy", "rustc"] }`, and for a
 /// scanner whose results carry no level, `level = "gate"` and `fix = "..."`. `exits = [2]` names
-/// the exit codes that mean it reported problems, where they are not the reader's own.
+/// the exit codes that mean it reported problems, where they are not the reader's own, and
+/// `silent` whether it may leave no report when it found nothing.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawFindings {
@@ -651,14 +661,24 @@ enum RawFindings {
         level: Option<Level>,
         fix: Option<String>,
         exits: Option<BTreeSet<u8>>,
+        silent: Option<bool>,
     },
 }
 
 impl RawFindings {
+    /// Whether its tool may leave no report when it found nothing.
+    fn silent(&self) -> bool {
+        match self {
+            RawFindings::Read(read) => read.silent(),
+            RawFindings::Spec { read, silent, .. } => silent.unwrap_or_else(|| read.silent()),
+        }
+    }
+
     /// The spec it says, its lint tables taken from `all`.
     fn resolve(self, all: &Lints) -> Result<FindingsSpec> {
-        let (read, on, lints, level, fix, exits) = match self {
-            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None),
+        let may_be_silent = self.silent();
+        let (read, on, lints, level, fix, exits, silent) = match self {
+            RawFindings::Read(read) => (read, Scope::Changed, Vec::new(), None, None, None, None),
             RawFindings::Spec {
                 read,
                 on,
@@ -666,8 +686,14 @@ impl RawFindings {
                 level,
                 fix,
                 exits,
-            } => (read, on, lints, level, fix, exits),
+                silent,
+            } => (read, on, lints, level, fix, exits, silent),
         };
+        anyhow::ensure!(
+            silent != Some(false) || !read.prints_only_findings(),
+            "{} prints nothing when it finds nothing, so its findings cannot say silent = false",
+            read.name()
+        );
         let tools = lints
             .iter()
             .map(|t| lints::Tool::parse(t))
@@ -683,6 +709,7 @@ impl RawFindings {
             // Config::load fills it from the settings.
             in_tests: BTreeSet::new(),
             exits: exits.unwrap_or_else(|| read.exits().iter().copied().collect()),
+            silent: may_be_silent,
         })
     }
 }
@@ -832,6 +859,26 @@ impl Config {
         self.base = base;
     }
 
+    /// Compares the change with `commit`, where it left its base branch, for the rest of this
+    /// command, whatever a command of the change does to the branches from here on.
+    pub(crate) fn hold_base(&mut self, commit: String) {
+        for check in &mut self.checks {
+            if let Some(Builtin::Commits(commits)) = &mut check.builtin {
+                commits.base_held = Some(commit.clone());
+            }
+        }
+        self.base_held = Some(commit);
+    }
+
+    /// The base commit of the work in `git`: the one held, else where it left the base branch
+    /// as git has it now.
+    pub(crate) fn base_commit(&self, git: &crate::git::Git) -> Result<String> {
+        match &self.base_held {
+            Some(commit) => Ok(commit.clone()),
+            None => git.base_commit(&self.base),
+        }
+    }
+
     /// The merged table: pieces merged in, `each` fanned out, what is off left out.
     pub(crate) fn table(&self) -> &toml::Table {
         &self.table
@@ -841,6 +888,7 @@ impl Config {
     /// marker file. One pass expands the table first: `each` fans checks out, what is turned
     /// off goes, and each release place adds its dry run.
     fn from_table(mut table: toml::Table, found: &dyn Fn(&str) -> Vec<String>) -> Result<Config> {
+        let shared_report = ask_for_report(&table);
         let fanned = expand_each(&mut table, found)?;
         // The flutter-look helpers follow its check's folders, even while it is off.
         let flutter_look = flutter_look_folders(&table)?;
@@ -969,6 +1017,7 @@ impl Config {
             scheduled: false,
             base_written: base.clone(),
             base,
+            base_held: None,
             env,
             host_off: raw.host.as_ref().is_some_and(|h| h.off),
             host: raw.host.and_then(|h| h.url),
@@ -977,6 +1026,7 @@ impl Config {
             table,
             origins: presets::Origins::new(),
             fanned,
+            shared_report,
         })
     }
 
@@ -1010,22 +1060,26 @@ impl Config {
         toml::to_string(&nested).ok()
     }
 
+    /// The check whose `each` made `check` as the copy for its folder, if one did.
+    pub(crate) fn copied_from(&self, check: &Check) -> Option<&str> {
+        let dir = check.command.dir.as_deref().unwrap_or(".");
+        let id = if dir == "." {
+            check.id.as_str()
+        } else {
+            check.id.strip_suffix(dir)?.strip_suffix('/')?
+        };
+        let (id, folders) = self.fanned.get_key_value(id)?;
+        folders.iter().any(|f| f == dir).then_some(id.as_str())
+    }
+
     /// The folders of the other copies of `check`'s `each` check that lie inside its own
     /// folder (any of them, for the root's copy): each runs its own project there, so
     /// `check` does not. Empty for a check `each` did not make.
     pub(crate) fn nested_copies(&self, check: &Check) -> Vec<&str> {
         let dir = check.command.dir.as_deref().unwrap_or(".");
-        let template = if dir == "." {
-            Some(check.id.as_str())
-        } else {
-            check.id.strip_suffix(dir).and_then(|t| t.strip_suffix('/'))
-        };
-        let Some(folders) = template.and_then(|t| self.fanned.get(t)) else {
+        let Some(folders) = self.copied_from(check).and_then(|id| self.fanned.get(id)) else {
             return Vec::new();
         };
-        if !folders.iter().any(|f| f == dir) {
-            return Vec::new();
-        }
         folders
             .iter()
             .filter(|f| {
@@ -1103,6 +1157,7 @@ fn built_in(
             fix: None,
             // It runs in process, so nothing of it exits.
             exits: BTreeSet::new(),
+            silent: true,
         }),
         builtin: Some(builtin),
         light: true,
@@ -1492,6 +1547,23 @@ pub(crate) fn projects(
     found
 }
 
+/// The checks of `table` with `each` whose findings ask their tool for a report also when it finds
+/// nothing, before the tables of single folders are merged in. Findings nobody can read are told
+/// where each folder's check is.
+fn ask_for_report(table: &toml::Table) -> BTreeSet<String> {
+    let Some(toml::Value::Table(checks)) = table.get("check") else {
+        return BTreeSet::new();
+    };
+    checks
+        .iter()
+        .filter(|(_, check)| check.get("each").is_some())
+        .filter_map(|(id, check)| {
+            let findings = check.get("findings")?.clone().try_into::<RawFindings>();
+            findings.is_ok_and(|raw| !raw.silent()).then(|| id.clone())
+        })
+        .collect()
+}
+
 /// Each check with `each` made one check per project folder `found` names for its marker
 /// file: `<id>` for the root, `<id>/<folder>` running in that folder otherwise. A check the
 /// project writes under that name tunes the one folder. Without a project folder, the check
@@ -1571,6 +1643,16 @@ fn globs<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Result<Globs> {
 }
 
 impl Check {
+    /// Whether its tool leaves a findings report also when it finds nothing.
+    pub(crate) fn always_reports(&self) -> bool {
+        self.findings.as_ref().is_some_and(|f| !f.silent)
+    }
+
+    /// Whether it reads a report its test runner wrote, JUnit or coverage.
+    pub(crate) fn reads_test_reports(&self) -> bool {
+        matches!(self.tests, Some(crate::counts::Reader::Junit(_))) || self.coverage.is_some()
+    }
+
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz
     /// does itself.
     pub(crate) fn run(&self) -> String {

@@ -24,7 +24,7 @@ is installed on the repository it runs in. The app needs these repository permis
 | --- | --- |
 | **Metadata** read | who may read a repository, and who may write or administer it |
 | **Checks** write | the `Fearlezz review` check run, found by its `external_id` before one is created |
-| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, whether it merges into its base), and merging it when a person asks on the host |
+| **Pull requests** write | the one review comment on each pull request, found by its marker before one is created, reading each work's pull request as its room observes it (open or closed, its head, title and author, what its description says was asked, whether it merges into its base), and merging it when a person asks on the host |
 | **Actions** write | the `workflow_job` and `workflow_run` webhooks, reading the workflow runs, attempts and jobs of each work's branch as its room observes it, and running a failed proof job again once an admin accepts what it weakens |
 | **Contents** write | the `delete` webhook, asking whether the branch of a work without a pull request is still there, so a deleted branch closes its work, and the squash merge of a pull request a person asks for on the host (read is enough without merging), and reading a repository's releases for its page |
 
@@ -175,7 +175,8 @@ early yes is asked before its write, and every call to GitHub gives up after 10 
   `since`, if any), `done` (with every look and key) or `cancelled` (its job ended without done);
 - and `{"kind": "work", "seq", "change"}` for what belongs to the work, not one run: a
   `verdict`, an `early` yes, a verdict `withdrawn` (its `check` and `picture`), several `said` at
-  once or a person's own taken back (`undone`, also on a film that varies by itself), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
+  once or a person's own taken back (`undone`, also on a film that varies by itself; `mine`, all of
+  their own on a picture), the head's `review` as it now stands, or the CI jobs `waiting` for a runner.
 
 The snapshot also carries the work's `review`, its `verdicts`, its `early` yeses and its `waiting`
 jobs.
@@ -183,6 +184,14 @@ jobs.
 A look reaches pages, in a snapshot or an event, only once every picture it names is held: CI
 sends a check's end before the pictures the host lacks, so until then a page could only show
 them broken. The blob upload that completes a look sends it as a `finished` event of its check.
+
+**What was asked.** When a pull request's description carries the block `fearlezz --asked` prints, the
+work's page shows what the work is for and where each part stands, also through a share link. Until
+CI starts on the newest commit it shows the words alone, below "No runs yet." or beside the local
+runs and the runs of older commits there are, also when CI never starts. An edit of the description
+shows without a new CI run. Whoever may edit the description chooses the words and which tests and
+pictures a part links; what those show comes only from CI's checks of the newest commit and what
+people said of the pictures. It never blocks.
 
 **The repository page** leads with its name and, beside it, where its default branch stands (the
 branch the app's installation names, `main` in the snapshot; without the app it lists with the
@@ -398,8 +407,8 @@ counts, and a run again, whole or of failed jobs only, replaces just the legs it
 `workflow_job` webhook names a run's job, the run is a leg of its own, so its pictures never drop
 out; a run that ended without done replaces nothing, so the leg's older run keeps its failure
 and pictures in review, and a leg with no run that said done keeps the review from approving; so does a leg a split proof's plan made that opened no run before the `workflow_run` webhook said every attempt that planned it completed, while until then the review waits for it; the newest attempt of each workflow run plans its legs, since running every job again plans anew and may reuse a leg's pass from the base commit, and a leg's run or the gate's names a plan, the gate's also when it is empty, so a run again that reuses every pass proves the head with its gate alone; the gate's run, told apart by its `gate`, failing beside a leg without its proof leaves that leg named instead of failing the head), the work's verdicts and the head's accept, and stored in `works.review` only to tell when it changed.
-Every write that can move it (a run opening, a look arriving, done, a cancel, a verdict, an
-accept, a push to the pull request) derives it again in the work's room, after the writes
+Every write that can move it (a run opening, a look arriving, a check failing, done, a cancel, a
+verdict, an accept, a push to the pull request) derives it again in the work's room, after the writes
 before it; when it changed, open pages get it live. What GitHub should show of it, the check
 run and the comment, is stored in the same commit as a desired state with its hash, in the
 `outbox` table (`ee/host/src/outbox.rs`): a record is owed while its desired hash differs from
@@ -498,22 +507,34 @@ gets the permission. Its person is asked again.
   first such picture (else the first that waits for a look), and moves on to it after a verdict.
 - **One press is one picture.** Looks right moves on at once, so ten presses are ten pictures:
   a held key counts once, and a picture not on the screen yet gets no verdict (the page says the
-  press came too early). Undo takes back all the last press said, however many pictures it reached.
+  press came too early). Undo takes back all the last press said, however many pictures it reached:
+  all of the person's own on them, early yeses too, so none of it comes back later, and nothing
+  another person said, also when the page has not heard of it yet. Undo of a picture shown that was
+  not the last press takes back everyone's. A press of the mouse or a finger stays what it was as it
+  began, whatever another person says before it is let go: a looks right is never of more pictures,
+  leaves out one another person answered since, and says nothing once another picture shows or the one
+  shown has a new note, and an Undo of everyone's takes nothing back once another answer came in.
+  What looks right already is not said again with the rest of its change.
 - **Everything else looks right** is a step of its own (Shift+E, or the button on the sheet index),
   never part of Y or of how far it reaches. It first shows how many pictures and films are left in
   the run, on which screens, and what stays out: a picture with an open note, one a note not sent
-  yet would be on, or one with files still arriving. Only its own button then says it. It is of
-  exactly what was counted: each picture goes with the key of what it showed, what comes later is
-  not in it, what changed or was judged meanwhile falls out, and another run closes it. A refusal is
-  said as long as the page is open: the panel opens again for one that comes after it was closed,
-  and the work's next review says one that came when its review was closed or that a newer run took
-  from the screen before the person closed it. The host takes it on a CI run of the work's newest
-  head only, settles no note with it, never says again what looks right already, and checks all of
-  this once more in the work's room, so a note made at the same moment wins. It accepts no weakening
-  and merges nothing. Undo takes back what it gave, on any head: only the person's own word on what
-  each picture showed. What another person said, of that or of what it showed before, stands, and so
-  does an early yes. U is of the last thing said: a single looks right after it closes the panel
-  that offers to undo it all.
+  yet would be on, or one with files still arriving. It also says how many films that vary by
+  themselves have an open note, which holds review though they wait for no look. Only its own
+  button then says it. It is of exactly what was counted: each picture goes with the key of what it
+  showed, what comes later is not in it, what changed or was judged meanwhile falls out, and another
+  run closes it. A refusal is said as long as the page is open: the panel opens again for one that
+  comes after it was closed, and the work's next review says one that came when its review was
+  closed or that a newer run took from the screen before the person closed it. The host takes it on
+  a CI run of the work's newest head only, settles no note with it, never says again what looks
+  right already, and checks all of this once more in the work's room, so a note made at the same
+  moment wins. It accepts no weakening and merges nothing. Undo takes back what it gave, on any
+  head: only the person's own word on what each picture showed. What another person said, of that or
+  of what it showed before, stands, and so does an early yes. U is of the last thing said: a single
+  looks right after it closes the panel that offers to undo it all. On the picture shown when
+  everything else was said, Undo is of that, also once the panel is closed and though another
+  person's looks right stands there: its button then says "Undo everything else". On another
+  picture that looks right and was not among them, it is of that one. A key held down or the
+  second click of a double click undoes nothing more.
 - **Notes** say what should change, on a CI run or a local one (so feedback reaches the agent
   before a pull request exists): a region of a picture's before, its after or both (in
   fractions of the picture), at a moment of a film, with the person's words. A note is kept by
@@ -536,8 +557,7 @@ gets the permission. Its person is asked again.
   it. The host reads the run, writes, sends its event and derives the review once per ask, however
   many pictures it holds. A page that is left sends what still waits at once, and what is under way
   still reaches the host. Requests sent at once may arrive in any order, so of each picture only the
-  last word goes (among those of one run that still wait, an undo of anyone's word before one of
-  only the person's own), and no looks right that a later note is on; a note such a looks right
+  last word goes (among those of one run that still wait, the undo that takes back most), and no looks right that a later note is on; a note such a looks right
   would have settled stays open. A note, its edit or its resolve that has no answer yet then may
   arrive after what was said later, so the note may stay open. An ask of looks right under way, or
   one that never got an answer (it gives up after a minute), may still reach the host: every such
@@ -559,7 +579,7 @@ gets the permission. Its person is asked again.
 | --- | --- |
 | `POST /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: it looks right. `201 {"verdict"}`, or on a local run `201 {"early"}`, whose body may name as `looked` the picture of the same check the person looked at in its place. `403` without write access; `409` for a picture with nothing to look at (on a local run also while it has not finished, when two pictures of the check have the name, for anything but a still that says how it changed, when `looked` does not show all that changed on it, and while an open note is on it), or one whose files are not all in yet. |
 | `DELETE /api/v2/runs/<run>/verdicts` | Body `{"check", "picture"}`: take back every verdict on that picture and the early yes on it, so it waits for a look again; from a CI or a local run. `200 {}`, also when it had none. On a film that varies by itself only the person's own verdicts, `409` when they gave none; with `"own": true` also `409` on any other picture, so a page that is behind never takes back someone else's. `403` without write access; `409` as for a verdict. |
-| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?, "own"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person, and `own` that they were shown that only their own is taken back, both kept to as for `DELETE` above. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
+| `POST /api/v2/runs/<run>/said` | What a person said of pictures of a CI run, in order. Body `{"said": [{"check", "picture", "say": "looks_right" \| "take_back", "key"?, "own"?, "mine"?}], "rest"?, "id"?, "after"?}`, 1 to 1000 of them; `key` is what the picture showed the person, and `own` that they were shown that only their own is taken back, both kept to as for `DELETE` above. With `mine`, sent with `own`, a `take_back` is of all the person said of the picture themselves, on whatever it showed, early yeses included, and of nothing another person said. `200 {"refused": [{"at", "error"}]}`: each saying that no longer fits, by its place, while the others hold. With `rest` it is everything that was left to look at: only `looks_right`, each with its `key`; a picture with an open note or that looks right already is refused, and `409` when the work has a newer head. Or, with `rest` and only `take_back`, that taken back: only the person's own verdict on what each picture shows goes, and one another person said it of since is refused. `id` is the page's own name of the ask, and `after` (at most 20) those of the asks this one was said after that have no answer yet: arriving later, they say nothing of these pictures any more. `400` for none or too many; `403` without write access; `409` for a local run. |
 | `POST /api/v2/runs/<run>/notes` | On a CI or a local run. Body `{"check", "picture", "side": "before" \| "after" \| "both", "region": {"x", "y", "w", "h"}, "time"?, "words", "link"?, "also"?, "after"?}` (`link`: the note it was made again from; `also`: the other pictures of the check that show the same change, which the one note is on too, and a looks right on any of them resolves; `after`: the ask it was made after, as for `said` above). `201 {"note"}`. `400` for empty words (at most 2000 characters), a region outside the picture, a side the picture lacks, or a time on a still; `403` without write access; `409` for a picture (or one in `also`) the run does not have. |
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |

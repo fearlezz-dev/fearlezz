@@ -40,7 +40,7 @@ impl Worktree {
     /// The worktree `git` names, compared with `config`'s base branch, whose checks run in
     /// `env`.
     pub(crate) fn read_in(git: Git, config: &Config, env: &crate::config::Env) -> Result<Worktree> {
-        let base = git.base_commit(&config.base)?;
+        let base = config.base_commit(&git)?;
         Ok(Worktree {
             changed: git.changed(&base)?,
             lines: git.changed_lines(&base)?,
@@ -83,7 +83,8 @@ pub enum CheckState {
     Unstable,
     /// Inputs changed since the last run; holds what changed.
     Stale(Vec<String>),
-    /// Passed, but not by a run the final stage counts.
+    /// Passed, but not by a run the final stage counts, or by an older Fearlezz that may have
+    /// passed a report it could not read.
     NeedsFresh,
     /// Passed, but not yet compared with the base commit the work stands on now (its
     /// pictures, or red before green for a fix at the final stage).
@@ -442,10 +443,15 @@ fn live_check(
         return Ok(None);
     }
     let inputs = wt.inputs(check)?;
-    let passed = latest
-        .as_ref()
-        .filter(|ran| ran.key == inputs.key && ran.outcome == Outcome::Passed)
-        .and_then(|ran| store.get(ran.key, ran.result));
+    let current = latest.as_ref().filter(|ran| ran.key == inputs.key);
+    let stored = current.and_then(|ran| store.get(ran.key, ran.result));
+    // A pass an older Fearlezz kept may read otherwise now, and a failure for a missing report
+    // says nothing once the tool may leave none; the check needs a run that counts.
+    let said_passed = current.is_some_and(|ran| ran.outcome == Outcome::Passed);
+    let outdated = stored.as_ref().is_some_and(|run| {
+        run.may_be_unread(check) || said_passed && run.outcome != Outcome::Passed
+    });
+    let passed = stored.filter(|_| said_passed && !outdated);
     let compared = match &passed {
         Some(run) => compared(config, wt, check, run, at_final, fix)?,
         None => Compared::default(),
@@ -459,7 +465,8 @@ fn live_check(
     let state = match latest {
         None => CheckState::Never,
         Some(ran) if ran.key != inputs.key => CheckState::Stale(changed_parts(store, ran, &inputs)),
-        Some(_) if store.unstable(&inputs.key) => CheckState::Unstable,
+        Some(_) if store.unstable(check, &inputs.key) => CheckState::Unstable,
+        Some(_) if outdated => CheckState::NeedsFresh,
         Some(ran) if ran.outcome == Outcome::Failed => CheckState::Failed,
         Some(ran) => {
             let last = stages.name(stages.last());

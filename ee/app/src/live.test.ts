@@ -86,6 +86,13 @@ describe("review", () => {
     head: "abc1234",
   });
 
+  test("what was asked comes with the review, and leaves with its block", () => {
+    const asked = { head: "abc1234", purpose: "A profile saves" };
+    const one = applyWork(snapshot, 4, { kind: "review", what_for: asked });
+    expect(one.what_for).toEqual(asked);
+    expect(applyWork(one, 5, { kind: "review" }).what_for).toBeNull();
+  });
+
   test("a verdict joins the work's, replacing one on the same content", () => {
     const one = applyWork(snapshot, 4, { kind: "verdict", verdict: verdict("writer") });
     const two = applyWork(one, 5, { kind: "verdict", verdict: verdict("admin") });
@@ -164,6 +171,19 @@ describe("review", () => {
     expect(undone("w").verdicts?.map((v) => [v.key, v.by])).toEqual([["old", "x"]]);
     expect(undone("w").early).toEqual([early]);
     expect(undone("z").verdicts?.length).toBe(2);
+  });
+
+  test("all of one's own taken back leaves nothing of theirs that could come back, and everything of others", () => {
+    const early = (picture: string, by: string, looked?: string) => ({ check: "screens", picture, key: "k", by, at: 1, run: "local", head: "abc1234", ...(looked ? { looked } : {}) });
+    const on = (picture: string, key: string, by: string) => ({ ...verdict(by), picture, key });
+    const verdicts = [on("a.png", "old", "w"), on("a.png", "older", "x"), on("a.png", "new", "w"), on("b.png", "new", "w")];
+    const before = { ...snapshot, verdicts, early: [early("a.png", "w"), early("c.png", "w", "a.png"), early("d.png", "x", "a.png"), early("b.png", "w")] };
+    const after = applyWork(before, 4, { kind: "said", mine: [{ check: "screens", picture: "a.png", by: "w" }] });
+    expect(after.verdicts).toEqual([verdicts[1]!, verdicts[3]!]);
+    expect(after.early?.map((e) => e.picture)).toEqual(["d.png", "b.png"]);
+    // Another person's early yes on the picture stays too.
+    const theirs = { ...before, early: [early("a.png", "x")] };
+    expect(applyWork(theirs, 4, { kind: "said", mine: [{ check: "screens", picture: "a.png", by: "w" }] }).early).toEqual(theirs.early);
   });
 
   test("an early yes is kept apart from the verdicts, one per picture, until it is taken back or noted", () => {

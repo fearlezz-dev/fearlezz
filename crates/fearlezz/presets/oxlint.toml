@@ -8,7 +8,7 @@
 [check.oxlint]
 run = "oxlint --type-aware --format=sarif"
 stage = "working"
-findings = { read = "sarif", lints = ["oxlint"] }
+findings = { read = "sarif", silent = false, lints = ["oxlint"] }
 
 # Every rule, at the level of the rule the Lint Desk decided for ESLint or Biome when one is the
 # same rule, and otherwise at the level decided for rules like it (same plugin and category),

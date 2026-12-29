@@ -15,9 +15,10 @@ use fearlezz_proof::why::{Generated, Why};
 
 use crate::config::{Check, Config};
 use crate::counts::Counted;
+use crate::joined::Joined;
 use crate::process::{Call, Exit, Output, Project};
 use crate::record::Target;
-use crate::store::{Inputs, Outcome, RunResult, Store};
+use crate::store::{Inputs, Outcome, Report, RunResult, Store};
 
 pub(crate) struct Where<'a> {
     pub root: &'a Path,
@@ -76,7 +77,8 @@ pub(crate) fn execute(
 
     let (mut proofs, mut errors) = read_proofs(&dir.join("proof.jsonl"));
     proofs.extend(check.pictures.proofs(&dir));
-    let mut passed = true;
+    // A line nobody can read may name a picture, which would be missing without a word.
+    let mut passed = errors.is_empty();
     if let Some(name) = crate::look::shared_name(&proofs) {
         errors.push(format!(
             "two pictures are both named {name}: give each its own file name"
@@ -84,18 +86,32 @@ pub(crate) fn execute(
         passed = false;
     }
     let (mut findings, mut findings_elsewhere) = (Vec::new(), 0);
+    let (mut report, mut no_report) = (None, None);
     let mut end = if exit_ok { End::Well } else { End::Failed };
     if let Some(spec) = &check.findings {
         // A built in check gives its findings in process, named from the root, deleted files
         // too; a tool's are read from what it wrote.
-        let (found, unread) = match builtin_found.take() {
-            Some(found) => (found, Vec::new()),
-            None => spec.read.read(&run, &spec.in_tests),
+        let (found, unread) = if let Some(found) = builtin_found.take() {
+            (found, Vec::new())
+        } else {
+            let steps = &check.command.steps;
+            report = spec.read.left(&run, steps).then_some(Report::Left);
+            spec.read.read(&run, steps, &spec.in_tests)
         };
         let found = spec.levels.apply(&spec.tools, spec.defaults(found));
         if !exit_ok && !found.is_empty() {
             end = explained(spec, exit_code, reported, &unread, &run)?;
         }
+        // One that failed for something else is told by its exit.
+        if check.always_reports()
+            && report.is_none()
+            && unread.is_empty()
+            && matches!(end, End::Well)
+        {
+            no_report = Some(without_report(spec, &run)?);
+        }
+        // What it could not read may be a finding that blocks, however well the tool ended.
+        passed &= unread.is_empty();
         errors.extend(unread);
         let verdict = crate::findings::judge(found, spec.on, at.changed);
         passed &= verdict.passed;
@@ -139,9 +155,18 @@ pub(crate) fn execute(
         count: tests,
         cases,
         skipped,
+        unread,
     } = count_tests(check, &run, &mut errors);
-    if tests == Some(0) || cases.iter().any(|c| c.failed) {
+    // The tests after a report's cut may have failed.
+    if tests == Some(0) || cases.iter().any(|c| c.failed) || !unread.is_empty() {
         passed = false;
+    }
+    errors.extend(unread);
+    if let Some(missing) = no_report {
+        // Only alone does it say nothing once the tool may leave none.
+        report = passed.then_some(Report::Missing);
+        passed = false;
+        errors.insert(0, missing);
     }
     let why = (!passed).then(|| {
         never.unwrap_or_else(|| {
@@ -180,6 +205,10 @@ pub(crate) fn execute(
         tests,
         cases,
         skipped,
+        reports_read: true,
+        report,
+        joined_judged: true,
+        readers: crate::read::READERS,
         why,
         before_why: crate::store::BeforeWhy::default(),
         dir,
@@ -199,7 +228,7 @@ enum End {
 }
 
 /// Whether the findings a tool reported explain that it failed with `exit`: they do when it
-/// ends so for problems it found, its report is whole, and the last step `reported` them. Else
+/// ends so for problems it found, its report is whole, and the last command `reported` them. Else
 /// it, or another tool, may not have looked at everything, and the findings must not hide that.
 fn explained(
     spec: &crate::config::FindingsSpec,
@@ -212,8 +241,9 @@ fn explained(
         append(
             &run.out.join(crate::read::LOG),
             &[
-                "fearlezz: its findings do not explain this failure, since the last step did \
-               not report them; give the tool that reports findings a check of its own"
+                "fearlezz: its findings do not explain this failure, since the last command did \
+               not run or did not report them; give the tool that reports findings a check of \
+               its own"
                     .to_string(),
             ],
         )?;
@@ -231,6 +261,26 @@ fn explained(
     } else {
         End::Failed
     })
+}
+
+/// Why a run fails whose tool ended as it does when it is done, but left no report, though it
+/// writes one also when it finds nothing: it may not have looked at anything.
+fn without_report(
+    spec: &crate::config::FindingsSpec,
+    run: &crate::read::Run<'_>,
+) -> Result<String> {
+    append(
+        &run.out.join(crate::read::LOG),
+        &[format!(
+            "fearlezz: a tool read as {} writes its report also when it finds nothing; if this one \
+             then says nothing at all, ask the developer whether its findings may say silent = true",
+            spec.read.name()
+        )],
+    )?;
+    Ok(format!(
+        "its tool left no findings report ({}), so it may not have looked at anything",
+        spec.read.looked_for()
+    ))
 }
 
 /// Runs the check to its end: a built in check in process (with its findings), the command,
@@ -295,10 +345,9 @@ fn cover(
         .and_then(|code| coverage.findings(run, changed, &code))
     {
         Ok(m) => {
-            *passed &= !m
-                .found
-                .iter()
-                .any(|f| f.level == crate::findings::Level::Gate);
+            let gate = |f: &crate::findings::Finding| f.level == crate::findings::Level::Gate;
+            *passed &= m.unread.is_empty() && !m.found.iter().any(gate);
+            errors.splice(0..0, m.unread);
             findings.extend(m.found);
             append(&run.out.join(crate::read::LOG), &m.log)?;
             findings.sort_by(|a, b| (b.level, &a.file, a.line).cmp(&(a.level, &b.file, b.line)));
@@ -325,6 +374,7 @@ fn count_tests(
             count: None,
             cases: Vec::new(),
             skipped: Vec::new(),
+            unread: Vec::new(),
         };
     };
     let mut counted = Counted {
@@ -334,6 +384,7 @@ fn count_tests(
         })),
         cases: read.cases,
         skipped: read.skipped,
+        unread: read.unread,
     };
     for case in counted.cases.iter_mut().filter(|c| c.flaky) {
         case.failed = !check.flaky_tests.is_match(&case.name);
@@ -346,7 +397,7 @@ enum Ended {
     /// It ran, and ended so; without an exit code when its screen failed.
     Ran {
         exit: Exit,
-        /// Whether the last step gave that exit, and wrote the findings if a file holds them.
+        /// Whether the last command gave that exit, and wrote the findings if a file holds them.
         reported: bool,
     },
     /// It never ran, for this reason.
@@ -465,6 +516,9 @@ struct Steps<'a, S> {
     screen: Option<S>,
     /// Whether the last step ran and wrote the findings, if a file holds them.
     reported: bool,
+    /// The last step, when it joins commands of which one may have reported the findings and
+    /// another given the exit.
+    joined: Option<Joined>,
 }
 
 impl<'a, S: crate::record::Screen> Steps<'a, S> {
@@ -481,6 +535,10 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             Some(f) if f.read.reads_stdout() => File::create(dir.join(crate::read::STDOUT))?,
             _ => log.try_clone()?,
         };
+        let joined = check
+            .findings
+            .as_ref()
+            .and_then(|f| Joined::of(check.command.steps.last()?, dir, f.read.places(dir)));
         Ok(Steps {
             check,
             dir,
@@ -489,6 +547,7 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
             log: log.try_clone()?,
             screen,
             reported: false,
+            joined,
         })
     }
 
@@ -500,8 +559,12 @@ impl<'a, S: crate::record::Screen> Steps<'a, S> {
     /// first step starts; how they ended.
     fn run(mut self, call: &Call<'_>, secrets: &crate::process::Secrets) -> Result<Ended> {
         let (check, dir, at) = (self.check, self.dir, self.at);
+        let mut command = check.command.clone();
+        if let (Some(last), Some(joined)) = (command.steps.last_mut(), &self.joined) {
+            last.clone_from(&joined.script);
+        }
         let ran = Project::new(at.root, at.shell).run(
-            &check.command,
+            &command,
             call,
             secrets,
             Output::Started(&mut self, dir),
@@ -538,7 +601,15 @@ impl<S: crate::record::Screen> crate::process::Start for Steps<'_, S> {
         }?;
         // Read here, since masking the secrets in it after the steps changes the file too.
         let report = self.report();
-        self.reported = last && (report.is_none() || report != before);
+        self.reported = last
+            && (report.is_none() || report != before)
+            && self
+                .joined
+                .as_ref()
+                .zip(self.check.findings.as_ref())
+                .is_none_or(|(joined, f)| {
+                    joined.last_reported(|text| f.read.reads(text, &f.in_tests))
+                });
         Ok(exit)
     }
 }
@@ -982,9 +1053,10 @@ fn run_builtin(
     })
 }
 
-fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
-    let Ok(text) = fs::read_to_string(path) else {
-        return (Vec::new(), Vec::new());
+pub(crate) fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
+    let text = match crate::read::text(path) {
+        Ok(text) => text,
+        Err(why) => return (Vec::new(), vec![why]),
     };
     let mut proofs = Vec::new();
     let mut errors = Vec::new();
@@ -993,9 +1065,10 @@ fn read_proofs(path: &Path) -> (Vec<serde_json::Value>, Vec<String>) {
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
     {
-        match serde_json::from_str(line) {
+        let read = serde_json::from_str(line).map_err(|e| e.to_string());
+        match read.and_then(crate::look::listed) {
             Ok(v) => proofs.push(v),
-            Err(e) => errors.push(format!("proof.jsonl line {}: {e}", n + 1)),
+            Err(why) => errors.push(format!("proof.jsonl line {}: {why}", n + 1)),
         }
     }
     (proofs, errors)

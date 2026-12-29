@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Globs;
 use crate::findings::{Changed, Finding, Level};
 use crate::lints::{Lints, Tool};
-use crate::read::{Glob, Place, Run, Source};
+use crate::read::{Glob, Place, Run, Source, Xml};
 
 /// The share of lines, in percent, past which more tests add little.
 const TARGET: u8 = 80;
@@ -49,6 +49,9 @@ pub(crate) struct Measured {
     pub covered: u64,
     pub changed_lines: u64,
     pub changed_covered: u64,
+    /// Not all of it: part of a report could not be read, so it gives no share.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 impl Measured {
@@ -148,23 +151,38 @@ impl Coverage {
         }))
     }
 
+    /// Whether a check generates `file`, so its lines do not count.
+    pub(crate) fn leaves_out(&self, file: &str) -> bool {
+        self.generated.iter().any(|g| g.is_match(file))
+    }
+
     /// The changed lines no test ran, at the level the project's coverage gives them (or
     /// `[lints.coverage]` does), what was measured, and lines for the check's log about what
     /// the report names but no file of the code is. `code` is the project's code, the only
-    /// files that count: not tests, not generated or ignored files.
+    /// files that count: not tests, not generated or ignored files. A report nobody can read to
+    /// its end gives no findings, since what is missing may be the lines that ran.
     pub(crate) fn findings(
         &self,
         run: &Run<'_>,
         changed: &Changed,
         code: &BTreeSet<String>,
     ) -> Result<Measuring, String> {
-        let (mut hits, unplaced) = self.read.hits(run, code)?;
-        hits.retain(|file, _| {
-            code.contains(file) && !self.generated.iter().any(|g| g.is_match(file))
-        });
-        let measured = measure(&hits, changed);
+        let Seen {
+            mut hits,
+            unplaced,
+            unread,
+        } = self.read.hits(run, code)?;
+        hits.retain(|file, _| code.contains(file) && !self.leaves_out(file));
+        let measured = Measured {
+            partial: !unread.is_empty(),
+            ..measure(&hits, changed)
+        };
         let (level, why) = measured.level(self.target);
-        let mut found = findings(&hits, changed);
+        let mut found = if unread.is_empty() {
+            findings(&hits, changed)
+        } else {
+            Vec::new()
+        };
         for f in &mut found {
             f.level = level;
             f.why = Some(why.clone());
@@ -183,9 +201,109 @@ impl Coverage {
             found: self.levels.apply(&[Tool::Coverage], found),
             measured,
             log,
+            unread,
         })
     }
 }
+
+/// The endings of files no lcov report is expected to name: data, prose, markup, and the scripts,
+/// schemas and build files beside the code.
+const NO_CODE: &[&str] = &[
+    "md",
+    "mdx",
+    "rst",
+    "adoc",
+    "txt",
+    "json",
+    "jsonc",
+    "json5",
+    "jsonl",
+    "yaml",
+    "yml",
+    "toml",
+    "lock",
+    "ini",
+    "cfg",
+    "conf",
+    "properties",
+    "env",
+    "example",
+    "sample",
+    "tmpl",
+    "template",
+    "j2",
+    "pem",
+    "strings",
+    "xcstrings",
+    "csv",
+    "tsv",
+    "xml",
+    "plist",
+    "pdf",
+    "html",
+    "htm",
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "svg",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "ico",
+    "icns",
+    "bmp",
+    "avif",
+    "mp3",
+    "mp4",
+    "webm",
+    "ttf",
+    "otf",
+    "woff",
+    "woff2",
+    "eot",
+    "map",
+    "wasm",
+    "bin",
+    "jar",
+    "zip",
+    "gz",
+    "lockb",
+    "snap",
+    "golden",
+    "patch",
+    "diff",
+    "nix",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "ps1",
+    "bat",
+    "cmd",
+    "sql",
+    "proto",
+    "graphql",
+    "prisma",
+    "mod",
+    "sum",
+    "tf",
+    "gradle",
+    "podspec",
+    "kts",
+    "pbxproj",
+    "xcconfig",
+    "xcscheme",
+    "xcworkspacedata",
+    "storyboard",
+    "xib",
+    "entitlements",
+    "arb",
+    "webmanifest",
+    "cmake",
+];
 
 /// What a coverage report gave a run.
 pub(crate) struct Measuring {
@@ -193,6 +311,8 @@ pub(crate) struct Measuring {
     pub measured: Measured,
     /// Lines for the check's log.
     pub log: Vec<String>,
+    /// Why the check fails: what of its reports nobody could read, so `measured` is not all.
+    pub unread: Vec<String>,
 }
 
 /// The rule every coverage finding has, as `[lints.coverage]` names it.
@@ -231,6 +351,35 @@ impl std::fmt::Debug for Reader {
 /// Covered lines per repository path: how often each measured line ran.
 type Hits = BTreeMap<String, BTreeMap<u32, u64>>;
 
+/// What a check's reports say.
+struct Seen {
+    hits: Hits,
+    /// The files they name that are no single file of the code.
+    unplaced: Vec<String>,
+    /// What of them nobody could read.
+    unread: Vec<String>,
+}
+
+/// How one report was read.
+#[derive(Default)]
+struct Parsed {
+    /// How many files it named.
+    named: usize,
+    /// It is a report of the format, one that measured nothing included.
+    ours: bool,
+    /// What of it nobody can read, the first one.
+    broken: Option<String>,
+}
+
+impl Parsed {
+    fn line(&mut self, line: &str) {
+        self.broken.get_or_insert_with(|| {
+            let start: String = line.chars().take(80).collect();
+            format!("has a line nobody can read: `{start}`")
+        });
+    }
+}
+
 impl Reader {
     /// From `coverage = "lcov"` (the report in `$FEARLEZZ_OUT`) or
     /// `coverage = { lcov = "<glob>" }`, and the same for `jacoco` and `go`.
@@ -256,6 +405,30 @@ impl Reader {
         })
     }
 
+    /// Whether a report of its format may name `file`, by its ending.
+    pub(crate) fn may_name(&self, file: &str) -> bool {
+        // TypeScript's declarations hold no code that runs.
+        if [".d.ts", ".d.mts", ".d.cts"]
+            .iter()
+            .any(|e| file.ends_with(e))
+        {
+            return false;
+        }
+        let Some(ending) = Path::new(file).extension().and_then(|e| e.to_str()) else {
+            return false;
+        };
+        match self.format {
+            Format::Go => ending == "go",
+            Format::Jacoco => matches!(ending, "kt" | "java" | "scala" | "groovy"),
+            Format::Lcov => !NO_CODE.contains(&ending.to_ascii_lowercase().as_str()),
+        }
+    }
+
+    /// The glob its report is found by.
+    pub(crate) fn report(&self) -> &str {
+        self.glob.written()
+    }
+
     /// As written in `coverage`.
     pub(crate) fn name(&self) -> &'static str {
         FORMATS
@@ -264,17 +437,18 @@ impl Reader {
             .map_or("", |(n, ..)| n)
     }
 
-    /// How often each measured line ran, and the files the report names that are no single
-    /// file of the code, or why there is no coverage. A check in a project folder looks
-    /// there, so a sibling's report is never read. JaCoCo's files are looked up among `code`,
-    /// the project's code.
-    fn hits(&self, run: &Run<'_>, code: &BTreeSet<String>) -> Result<(Hits, Vec<String>), String> {
+    /// How often each measured line ran, or why there is no coverage. A check in a project
+    /// folder looks there, so a sibling's report is never read. A glob may match files of
+    /// another kind beside the reports, but not only those. JaCoCo's files are looked up among
+    /// `code`, the project's code.
+    fn hits(&self, run: &Run<'_>, code: &BTreeSet<String>) -> Result<Seen, String> {
         let reports = Source::Glob(&self.glob).read(run, &format!("{} report", self.name()))?;
         let mut hits = Hits::new();
         let mut unplaced = Vec::new();
-        let mut named = 0;
+        let mut unread = Vec::new();
+        let (mut named, mut ours) = (0, false);
         for report in &reports {
-            named += match self.format {
+            let parsed = match self.format {
                 Format::Lcov => lcov(&report.text, run, &mut hits),
                 Format::Go => go(&report.text, run, &mut hits),
                 Format::Jacoco => jacoco(
@@ -286,9 +460,26 @@ impl Reader {
                     &mut unplaced,
                 ),
             };
+            if !parsed.ours {
+                continue;
+            }
+            ours = true;
+            named += parsed.named;
+            let broken = report.garbled.map(String::from).or(parsed.broken);
+            unread.extend(broken.map(|how| {
+                let path = run.shown(&report.path);
+                format!("the {} report {path} {how}", self.name())
+            }));
+        }
+        if !ours {
+            unread.push(format!(
+                "no {} report among the files matching {}",
+                self.name(),
+                self.glob.written()
+            ));
         }
         // A report whose every path misses the repository would hide all untested code.
-        if named > 0 && hits.is_empty() {
+        if unread.is_empty() && named > 0 && hits.is_empty() {
             return Err(format!(
                 "the {} report names no file of the repository; the runner names files from \
                  another folder",
@@ -297,7 +488,11 @@ impl Reader {
         }
         unplaced.sort();
         unplaced.dedup();
-        Ok((hits, unplaced))
+        Ok(Seen {
+            hits,
+            unplaced,
+            unread,
+        })
     }
 }
 
@@ -315,24 +510,41 @@ fn mark(hits: &mut Hits, file: String, line: u32, count: u64) {
     *seen = (*seen).max(count);
 }
 
-/// lcov's `SF:` and `DA:<line>,<count>` records. Returns how many files it named.
-fn lcov(text: &str, run: &Run<'_>, hits: &mut Hits) -> usize {
-    let mut named = 0;
-    let mut file = None;
-    for line in text.lines() {
-        if let Some(path) = line.strip_prefix("SF:") {
-            named += 1;
-            file = resolve(run, path);
+/// lcov's `SF:` and `DA:<line>,<count>` records, each closed by `end_of_record`.
+fn lcov(text: &str, run: &Run<'_>, hits: &mut Hits) -> Parsed {
+    let mut parsed = Parsed {
+        ours: text.trim().is_empty(),
+        ..Parsed::default()
+    };
+    // The record's file as named, and as a repository path when it is one.
+    let mut open: Option<(&str, Option<String>)> = None;
+    let unclosed = |name: &str| format!("breaks off in {name}, before its `end_of_record`");
+    for line in text.lines().map(str::trim_end) {
+        if let Some(name) = line.strip_prefix("SF:") {
+            parsed.ours = true;
+            parsed.named += 1;
+            if let Some((before, _)) = open.replace((name, resolve(run, name))) {
+                parsed.broken.get_or_insert_with(|| unclosed(before));
+            }
         } else if line == "end_of_record" {
-            file = None;
-        } else if let (Some(da), Some(f)) = (line.strip_prefix("DA:"), &file) {
+            parsed.ours = true;
+            open = None;
+        } else if line.starts_with("TN:") {
+            parsed.ours = true;
+        } else if let Some(da) = line.strip_prefix("DA:") {
+            let Some((_, file)) = &open else {
+                parsed.line(line);
+                continue;
+            };
             let mut parts = da.split(',');
             let (Some(Ok(n)), Some(Ok(count))) = (
                 parts.next().map(str::parse::<u32>),
                 parts.next().map(|c| c.trim().parse::<f64>()),
             ) else {
+                parsed.line(line);
                 continue;
             };
+            let Some(f) = file else { continue };
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -341,13 +553,24 @@ fn lcov(text: &str, run: &Run<'_>, hits: &mut Hits) -> usize {
             mark(hits, f.clone(), n, count.max(0.0) as u64);
         }
     }
-    named
+    if let Some((name, _)) = open {
+        parsed.broken.get_or_insert_with(|| unclosed(name));
+    }
+    // Every line but the last word of a record has a colon.
+    if let Some(last) = text.lines().last().filter(|_| !text.ends_with('\n'))
+        && !last.contains(':')
+        && last != "end_of_record"
+        && !last.trim().is_empty()
+    {
+        parsed.line(last);
+    }
+    parsed
 }
 
 /// Go's coverprofile: `<import path>/<file>:<line>.<col>,<line>.<col> <statements> <count>`.
 /// Files are named by import path, from the module the nearest `go.mod` names. A line is
 /// covered when any block on it ran; blank and comment lines inside a block are not code.
-fn go(text: &str, run: &Run<'_>, hits: &mut Hits) -> usize {
+fn go(text: &str, run: &Run<'_>, hits: &mut Hits) -> Parsed {
     let modules: Vec<(String, String)> = run
         .folder
         .into_iter()
@@ -364,28 +587,22 @@ fn go(text: &str, run: &Run<'_>, hits: &mut Hits) -> usize {
             Some((module, dir.to_string()))
         })
         .collect();
-    let mut named = 0;
+    let mut parsed = Parsed {
+        ours: text.trim().is_empty(),
+        ..Parsed::default()
+    };
     let mut sources: BTreeMap<String, Vec<bool>> = BTreeMap::new();
-    for line in text.lines().filter(|l| !l.starts_with("mode:")) {
-        let Some((file, block)) = line.rsplit_once(':') else {
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        if line.starts_with("mode:") {
+            parsed.ours = true;
+            continue;
+        }
+        let Some((file, start, end, count)) = block(line) else {
+            parsed.line(line);
             continue;
         };
-        let mut fields = block.split_whitespace();
-        let (Some(span), Some(_), Some(Ok(count))) = (
-            fields.next(),
-            fields.next(),
-            fields.next().map(str::parse::<u64>),
-        ) else {
-            continue;
-        };
-        let Some((start, end)) = span.split_once(',') else {
-            continue;
-        };
-        let line_of = |p: &str| p.split('.').next()?.parse::<u32>().ok();
-        let (Some(start), Some(end)) = (line_of(start), line_of(end)) else {
-            continue;
-        };
-        named += 1;
+        parsed.ours = true;
+        parsed.named += 1;
         let local = modules.iter().find_map(|(module, dir)| {
             let rest = file.strip_prefix(module.as_str())?.strip_prefix('/')?;
             Some(if dir.is_empty() {
@@ -414,14 +631,25 @@ fn go(text: &str, run: &Run<'_>, hits: &mut Hits) -> usize {
             }
         }
     }
-    named
+    parsed
+}
+
+/// A coverprofile's line: the file, its block's first and last line and how often it ran.
+fn block(line: &str) -> Option<(&str, u32, u32, u64)> {
+    let (file, block) = line.rsplit_once(':')?;
+    let mut fields = block.split_whitespace();
+    let (start, end) = fields.next()?.split_once(',')?;
+    let _statements = fields.next()?;
+    let count = fields.next()?.parse().ok()?;
+    let line_of = |p: &str| p.split('.').next()?.parse::<u32>().ok();
+    Some((file, line_of(start)?, line_of(end)?, count))
 }
 
 /// JaCoCo XML: `<sourcefile>` by name inside its `<package>`, with a `<line>` per line that
 /// counts missed (`mi`) and covered (`ci`) instructions. A package names no source folder, so
 /// the file is the changed one whose path ends in `<package>/<name>`; of several, the one in
 /// the module the report sits in. A source file that is no single file of `code` goes into
-/// `unplaced`. Returns how many source files it named.
+/// `unplaced`.
 fn jacoco(
     text: &str,
     report: &Path,
@@ -429,35 +657,28 @@ fn jacoco(
     code: &BTreeSet<String>,
     hits: &mut Hits,
     unplaced: &mut Vec<String>,
-) -> usize {
+) -> Parsed {
     let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for path in code {
         let name = path.rsplit('/').next().unwrap_or(path);
         by_name.entry(name).or_default().push(path);
     }
-    let mut reader = quick_xml::Reader::from_str(text);
-    reader.config_mut().check_end_names = false;
-    let mut named = 0;
+    let mut xml = Xml::new(text, &["report", "package", "sourcefile", "line"]);
+    let mut parsed = Parsed::default();
     let mut package = String::new();
     let mut file: Option<String> = None;
-    loop {
-        let at = reader.buffer_position();
-        let event = reader.read_event();
-        // A careless reporter is read past where it can be.
-        if event.is_err() && reader.buffer_position() > at {
-            continue;
-        }
+    while let Some(event) = xml.next() {
         let tag = match event {
-            Ok(Event::Start(tag) | Event::Empty(tag)) => tag,
-            Ok(Event::End(tag)) if tag.local_name().as_ref() == "sourcefile" => {
+            Event::Start(tag) | Event::Empty(tag) => tag,
+            Event::End(tag) if tag.local_name().as_ref() == "sourcefile" => {
                 file = None;
                 continue;
             }
-            Ok(Event::Eof) | Err(_) => break,
-            Ok(_) => continue,
+            _ => continue,
         };
         let attr = |name: &str| crate::counts::attr(&tag, name);
         match tag.local_name().as_ref() {
+            "report" => parsed.ours = true,
             "package" => package = attr("name").unwrap_or_default(),
             "sourcefile" => {
                 let name = attr("name").unwrap_or_default();
@@ -466,7 +687,7 @@ fn jacoco(
                 } else {
                     format!("{package}/{name}")
                 };
-                named += 1;
+                parsed.named += 1;
                 file = source(&suffix, &package, report, root, &by_name);
                 if file.is_none() {
                     unplaced.push(suffix);
@@ -474,13 +695,15 @@ fn jacoco(
             }
             "line" => {
                 let number = |name: &str| attr(name)?.parse::<u64>().ok();
-                let (Some(nr), Some(mi), Some(ci)) = (number("nr"), number("mi"), number("ci"))
-                else {
+                let nr = attr("nr").and_then(|nr| nr.parse::<u32>().ok());
+                let (Some(nr), Some(mi), Some(ci)) = (nr, number("mi"), number("ci")) else {
+                    parsed.broken.get_or_insert_with(|| {
+                        "has a <line> without its number or its missed and covered instructions"
+                            .into()
+                    });
                     continue;
                 };
-                let (Ok(nr), Some(f)) = (u32::try_from(nr), &file) else {
-                    continue;
-                };
+                let Some(f) = &file else { continue };
                 if mi + ci > 0 {
                     mark(hits, f.clone(), nr, ci);
                 }
@@ -488,7 +711,11 @@ fn jacoco(
             _ => {}
         }
     }
-    named
+    // Cut before its first element, it is still XML where a report should be.
+    let cut = xml.breaks_off();
+    parsed.ours |= !xml.seen && cut.is_some();
+    parsed.broken = parsed.broken.or(cut);
+    parsed
 }
 
 /// The file of the project's code a JaCoCo source file is, by its package path, or by its name
