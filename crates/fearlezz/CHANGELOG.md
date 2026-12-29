@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.6](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.5...v0.18.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check is gone when its project moved to where no_proof already left it out ([#291](https://github.com/fearlezz-dev/fearlezz/issues/291)) ([23c75f0](https://github.com/fearlezz-dev/fearlezz/commit/23c75f0cd88acce63ccf74cdabc98d51fb837e40))
+
 ## [0.18.5](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.4...v0.18.5) (2026-12-29)
 
 
