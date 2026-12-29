@@ -787,6 +787,29 @@ fn a_printed_test_case_is_no_test() {
             vec![],
         ),
         (
+            "one that may fail, as Catch2 writes it",
+            "<testcase name=\"later\"><skipped message=\"TEST_CASE tagged with !mayfail\"/>\
+             <failure message=\"f() == 0\" type=\"CHECK\">FAILED:</failure></testcase>\
+             <testcase name=\"b\"/>"
+                .to_owned(),
+            "1 test",
+            vec![],
+        ),
+        (
+            "Catch2's words printed in one that failed",
+            "<testcase name=\"a\"><system-out><skipped message=\"TEST_CASE tagged with !mayfail\"/></system-out>\
+             <failure/></testcase>"
+                .to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
+            "a suite's own error after a test whose tags do not nest",
+            "<testcase name=\"a\"><system-out><skipped></system-out></testcase><error/>".to_owned(),
+            "1 test",
+            vec!["a"],
+        ),
+        (
             "a printed todo in one that failed",
             "<testcase name=\"a\"><system-out><skipped type=\"todo\"/></system-out><failure/></testcase>"
                 .to_owned(),
@@ -1033,8 +1056,7 @@ fn a_junit_report_that_cannot_be_read_past_a_mistake_fails_the_check() {
 }
 
 /// A pass an older Fearlezz kept may stand on a report cut short, or on a failure after a test case
-/// a test printed; one that counts its tests in
-/// what the runner printed never did.
+/// a test printed; one that counts its tests in what the runner printed never did.
 #[test]
 fn a_stored_pass_with_junit_from_an_older_fearlezz_runs_once_more() {
     for (config, once_more) in [(JUNIT, true), (CARGO, false)] {

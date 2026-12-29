@@ -661,8 +661,9 @@ impl Kept {
     }
 
     /// Whether `pass` of `check` still stands: an older Fearlezz passed one whose findings,
-    /// picture lines, JUnit or coverage reports could not be read, so of a check that has any
-    /// only a pass that says they were read, and of one whose tool always leaves a findings
+    /// picture lines, JUnit or coverage reports could not be read, or whose JUnit report hid a
+    /// failure behind a printed test case, so of a check that has any only a pass that says they
+    /// were read as now, and of one whose tool always leaves a findings
     /// report only a pass that says it did. The key does not tell, since a verdict on a picture
     /// holds by it.
     /// What takes pictures is told by the config, by its command and by what either proof shows;

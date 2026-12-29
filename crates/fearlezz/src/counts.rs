@@ -473,8 +473,21 @@ enum Skip {
     #[default]
     No,
     Skipped,
-    /// It is still to do, in Node's words, which writes how it failed beside that.
-    Todo,
+    /// It may fail, in the words of a runner that writes how it failed beside that and ends well.
+    MayFail,
+}
+
+impl Skip {
+    /// What the `<skipped>` of a test says: still to do as Node's runner writes it, or tagged
+    /// `[!mayfail]` or `[!shouldfail]` as Catch2 does.
+    fn of(tag: &BytesStart<'_>) -> Self {
+        let says = |name, words| attr(tag, name).is_some_and(|said| said == words);
+        if says("type", "todo") || says("message", "TEST_CASE tagged with !mayfail") {
+            Self::MayFail
+        } else {
+            Self::Skipped
+        }
+    }
 }
 
 /// What a report says of a test case.
@@ -491,7 +504,7 @@ struct Says {
 
 impl Says {
     /// The case as the report leaves it, an error when it was skipped. A test that failed was not
-    /// skipped, unless it is still to do, and where the tags do not nest nothing excuses a failure:
+    /// skipped, unless it may fail, and where the tags do not nest nothing excuses a failure:
     /// whose the words are is not sure then.
     fn judge(&self, mut case: Case, nests: bool) -> Result<Case, Case> {
         let failed = self.failed || self.printed_failed || self.failed_after && !nests;
@@ -505,8 +518,8 @@ impl Says {
         case.failed = failed && !case.flaky;
         let skipped = match self.skip {
             Skip::No => false,
-            Skip::Todo if nests && !self.printed_failed => true,
-            Skip::Skipped | Skip::Todo => !failed,
+            Skip::MayFail if nests && !self.printed_failed => true,
+            Skip::Skipped | Skip::MayFail => !failed,
         };
         if skipped { Err(case) } else { Ok(case) }
     }
@@ -682,10 +695,9 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
                 continue;
             }
             "skipped" => {
-                let todo = attr(&tag, "type").is_some_and(|t| t == "todo");
                 let skip = match open.sure() {
-                    Said::Surely if todo => Skip::Todo,
-                    Said::Surely | Said::Perhaps => Skip::Skipped,
+                    Said::Surely => Skip::of(&tag),
+                    Said::Perhaps => Skip::Skipped,
                     Said::No => Skip::No,
                 };
                 open.says.skip = open.says.skip.max(skip);
