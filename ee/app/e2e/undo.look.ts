@@ -1,0 +1,142 @@
+// Undo of one's last looks right: it takes back what the person said themselves, never what
+// another person said, also when the page has not heard of that yet. Taking back everyone's stays
+// what Undo beside a looks right is.
+
+import { type Page, expect, test } from "@playwright/test";
+import type { PictureVerdict, Saying, Snapshot, WorkChange } from "../src/proof";
+import { NOW, type World, onScreen, pick, saidIn, serve, settled } from "./host";
+import { REVIEW_PATH, WORK, WRITER } from "./states";
+
+const CHECK = "ee-page-look";
+const LIGHT = "profile/desktop/light.png";
+const keyOf = (picture: string) => `${CHECK}/${picture}`;
+const ME = WRITER.login!;
+const THEM = "jonas";
+
+const stage = (page: Page) => page.locator("[data-stage]");
+const verdict = (page: Page, picture: string) => page.locator(`[data-picture="${keyOf(picture)}"]`);
+const everyones = (picture: string): Saying => ({ check: CHECK, picture, say: "take_back" });
+const mine = (picture: string): Saying => ({ ...everyones(picture), own: true, mine: true });
+
+/** The review of a work on a picture that waits, with what is asked of the host, and what the host
+ * sends of its verdicts. */
+async function open(page: Page, world: World = structuredClone(WORK["waits-for-you"]!.world), picture = LIGHT) {
+  const live = world.live as Snapshot;
+  const run = live.runs.find((r) => r.checks.some((c) => c.id === CHECK && c.look))!;
+  const socket = await serve(page, { ...world, viewer: WRITER });
+  const asked: Saying[][] = [];
+  page.on("request", (r) => {
+    const said = saidIn(r);
+    if (said.length) asked.push(said);
+  });
+  let seq = live.seq;
+  const tell = (change: WorkChange) => socket.send({ kind: "work", seq: ++seq, change });
+  const says = (by: string, on = LIGHT, more: Partial<PictureVerdict> = {}) => {
+    const key = run.checks.find((c) => c.id === CHECK)!.keys![on]!;
+    tell({ kind: "verdict", verdict: { check: CHECK, picture: on, key, by, at: NOW + 5, run: run.id, head: run.head, ...more } });
+  };
+  await page.goto(REVIEW_PATH);
+  await settled(page, true);
+  await pick(page, keyOf(picture));
+  await onScreen(page);
+  return { asked, says, tell };
+}
+
+/** Says the picture on the stage looks right, which moves on to the next. */
+async function yes(page: Page, picture = LIGHT) {
+  await page.locator("[data-review]").focus();
+  await page.keyboard.press("y");
+  await expect(stage(page)).not.toHaveAttribute("data-key", keyOf(picture));
+}
+
+test.beforeEach(({ isMobile }) => {
+  test.skip(isMobile, "a phone has no keys");
+});
+
+test("u after a looks right asks for one's own back alone, also what the page has not heard of", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await yes(page);
+  // Theirs is in at the host by now, and nothing here knows.
+  await page.keyboard.press("u");
+  await expect.poll(() => asked[1]).toEqual([mine(LIGHT)]);
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "none");
+  // Once heard, theirs stands.
+  says(THEM);
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "looks_right");
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+});
+
+test("a looks right another person gave on the picture since is no longer the last one to undo", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await yes(page);
+  says(ME);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(1);
+  says(THEM);
+  await expect(page.locator("[data-withdraw]")).toHaveCount(0);
+  await page.keyboard.press("u");
+  // Beside their name Undo is of everyone's, as the person sees whose it is.
+  await pick(page, keyOf(LIGHT));
+  await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  await page.locator("[data-withdraw]").click();
+  await expect.poll(() => asked.slice(1)).toEqual([[everyones(LIGHT)]]);
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "none");
+});
+
+test("u after a looks right on a change takes back one's own on each, and leaves the one another person said since", async ({ page }) => {
+  const world = structuredClone(WORK.changes!.world);
+  const { asked, says } = await open(page, world);
+  await yes(page);
+  const all = asked[0]!.map((s) => s.picture);
+  expect(all.length).toBe(3);
+  for (const picture of all) says(ME, picture);
+  says(THEM, LIGHT);
+  await expect(page.locator("[data-withdraw]")).toHaveAttribute("title", /and 1 more/);
+  await page.keyboard.press("u");
+  // On theirs too, where an older one of one's own may stand.
+  await expect.poll(() => asked[1]).toEqual(all.map(mine));
+  await expect(stage(page)).not.toHaveAttribute("data-key", keyOf(LIGHT));
+  expect(all.map(keyOf)).toContain(await stage(page).getAttribute("data-key"));
+});
+
+test("older looks rights of one's own go too at once, and of another person stay", async ({ page }) => {
+  const { says, tell } = await open(page);
+  says(ME, LIGHT, { key: "before", at: NOW - 500, run: "r0" });
+  await yes(page);
+  says(ME);
+  await page.keyboard.press("u");
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "none");
+  // The host says the same, and nothing of one's own is left to say that it changed since.
+  tell({ kind: "said", mine: [{ check: CHECK, picture: LIGHT, by: ME }] });
+  await expect(page.locator("[data-again]")).toHaveCount(0);
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "none");
+});
+
+test("an older host refuses it, and nothing broader is asked instead", async ({ page }) => {
+  const { asked } = await open(page);
+  const error = "it no longer varies by itself: reload the page";
+  await page.route("**/said", (route) => {
+    const said = saidIn(route.request());
+    return route.fulfill({ json: { refused: said.flatMap((s, at) => (s.own ? [{ at, error }] : [])) } });
+  });
+  await yes(page);
+  await page.keyboard.press("u");
+  await expect(page.getByText(error)).toBeVisible();
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "looks_right");
+  await page.keyboard.press("u");
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked.slice(1)).toEqual([[mine(LIGHT)], [mine(LIGHT)]]);
+});
+
+test("Undo pressed while the looks right is under way leaves with the page, of one's own alone", async ({ page }) => {
+  const { asked } = await open(page);
+  const bodies: { id?: string; after?: string[] }[] = [];
+  page.on("request", (r) => void (saidIn(r).length && bodies.push(r.postDataJSON())));
+  await page.route("**/said", () => {});
+  await yes(page);
+  await expect.poll(() => asked.length).toBe(1);
+  await page.keyboard.press("u");
+  expect(asked.length).toBe(1);
+  await page.evaluate(() => dispatchEvent(new Event("pagehide")));
+  await expect.poll(() => asked[1]).toEqual([mine(LIGHT)]);
+  expect(bodies[1]!.after).toEqual([bodies[0]!.id]);
+});

@@ -693,6 +693,11 @@ pub(crate) fn a_yes_on_a_film_that_varies_by_itself_is_only_its_givers_to_take_b
     });
     assert_eq!(given(), [json!("admin"), json!("writer")], "all stand");
 
+    // Undo of the last looks right, given before it was found to vary, is of one's own here as well.
+    let mine = json!({"said": [{"check": "screens", "picture": "home.webm", "say": "take_back", "own": true, "mine": true}]});
+    let answer = say(&run, "said", Some(&reader), &[], &mine);
+    assert_eq!(answer.status, 403, "a reader: {}", answer.text());
+
     let answer = withdraw(&run, Some(&writer), &own);
     assert_eq!(answer.status, 200, "{}", answer.text());
     assert_eq!(given(), [json!("admin")], "only the writer's own");
