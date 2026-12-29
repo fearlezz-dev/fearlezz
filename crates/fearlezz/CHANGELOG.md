@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.18.1](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.0...v0.18.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* a CI run in one job reads its base before anything of the change runs ([#274](https://github.com/fearlezz-dev/fearlezz/issues/274)) ([801b611](https://github.com/fearlezz-dev/fearlezz/commit/801b611feaf268f286b512049a6a9452ba79a74f))
+* a JUnit or coverage report nobody can read whole fails its check ([#275](https://github.com/fearlezz-dev/fearlezz/issues/275)) ([f385446](https://github.com/fearlezz-dev/fearlezz/commit/f385446fb3dd2d2aea46432e8b80f57a6d533b90))
+* a thin icon drawn smaller in a still is a change ([#277](https://github.com/fearlezz-dev/fearlezz/issues/277)) ([9c0c972](https://github.com/fearlezz-dev/fearlezz/commit/9c0c9726c65a4afafbb2f47e9f3c217133c949c5))
+
 ## [0.18.0](https://github.com/fearlezz-dev/fearlezz/compare/v0.17.0...v0.18.0) (2026-12-28)
 
 
