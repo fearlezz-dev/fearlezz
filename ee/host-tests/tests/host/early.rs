@@ -339,18 +339,18 @@ pub(crate) fn undoing_ones_last_takes_ones_own_early_yeses_too() {
     let run = proven(&job, &look, &files, &json!({}));
     yes(&run, &writer);
     assert_eq!(yes_by_looking_at_the_card(&run, &writer).status, 201);
-    let ci = Job::pull(REPO, 223, "early/undo-mine").at(&commit("e223"), 223);
+    let ci = Job::pull(REPO, 225, "early/undo-mine").at(&commit("e225"), 225);
     let run = proven(&ci, &look, &files, &json!({}));
-    assert_eq!(standing(223), ["looks_right", "looks_right"], "both count");
+    assert_eq!(standing(225), ["looks_right", "looks_right"], "both count");
 
     // Another person's Undo leaves the writer's.
     undo(&run, &other, "card/light.png");
-    assert_eq!(standing(223), ["looks_right", "looks_right"], "not theirs");
+    assert_eq!(standing(225), ["looks_right", "looks_right"], "not theirs");
     // The writer's own takes the early yes on the card, and the one that leans on it.
     yes(&run, &writer);
     undo(&run, &writer, "card/light.png");
-    assert_eq!(standing(223), ["waits", "waits"], "none comes back");
-    assert!(page(223)["early"].is_null(), "nothing of them stays");
+    assert_eq!(standing(225), ["waits", "waits"], "none comes back");
+    assert!(page(225)["early"].is_null(), "nothing of them stays");
 }
 
 pub(crate) fn a_note_outweighs_an_early_yes() {
