@@ -1059,14 +1059,11 @@ fn a_report_that_says_nothing_was_found_passes() {
         ("sarif", r#"{"runs":[{"tool":{}}]}"#),
         // Tools on Windows begin their files so.
         ("sarif", "\u{feff}{\"runs\":[{\"results\":[]}]}"),
-        ("eslint", ""),
         ("eslint", "[]"),
         ("eslint", r#"[{"filePath":"a.js","messages":[]}]"#),
-        ("terraform", ""),
         ("terraform", no_diagnostics),
         ("jsonl", ""),
         ("jsonl", "\n\n"),
-        ("cargo", ""),
         (
             "cargo",
             "running 1 test\n{\"a\":1}\n{\"reason\":\"compiler-artifact\"}\n\
@@ -1142,8 +1139,527 @@ fn a_report_that_is_no_file_cannot_be_read() {
     );
 }
 
-/// Whether a tool must leave a report at all is another question: some say nothing when they
-/// found nothing.
+/// ESLint, terraform, cargo and svelte-check write a report also when they find nothing, so one
+/// that is not there, or that does not say the tool got to its end, is no pass.
+#[test]
+fn a_tool_that_always_leaves_a_report_fails_without_one() {
+    let started = "1794884543133 START \"/repo\"\n";
+    let old = "1794884543134 {\"type\":\"WARNING\",\"filename\":\"src/a.txt\",\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1},\"message\":\"old\",\"code\":\"c\"}\n";
+    for (read, report, said) in [
+        ("eslint", "", "no ESLint JSON on stdout"),
+        ("eslint", "\n", "no ESLint JSON on stdout"),
+        ("terraform", "", "no validate -json document on stdout"),
+        ("cargo", "", "no build-finished message on stdout"),
+        (
+            "cargo",
+            "running 1 test\n{\"reason\":\"compiler-artifact\"}\n",
+            "no build-finished message on stdout",
+        ),
+        ("svelte", "", "no COMPLETED line on stdout"),
+        ("svelte", started, "no COMPLETED line on stdout"),
+        (
+            "svelte",
+            "COMPLETED the sync\n",
+            "no COMPLETED line on stdout",
+        ),
+    ] {
+        let out = printing(read, report).fz(&["run", "lint"]);
+        assert!(!out.ok, "{read} {report}: {}", out.stdout);
+        let line = format!("fail lint: its tool left no findings report ({said})");
+        assert!(
+            out.stdout.contains(&line),
+            "{read} {report}: {}",
+            out.stdout
+        );
+    }
+    // An old problem explains the exit, but not that the rest was never looked at.
+    let broken = format!("{started}{old}");
+    let whole = format!(
+        "{broken}1794884543135 COMPLETED 1 FILES 0 ERRORS 1 WARNINGS 1 FILES_WITH_PROBLEMS\n"
+    );
+    for (report, ok) in [(&broken, false), (&whole, true)] {
+        let repo = printing("svelte", report);
+        let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+        repo.write(
+            "fearlezz.toml",
+            &config.replace("cat report.txt", "cat report.txt; exit 1"),
+        );
+        let out = repo.fz(&["run", "lint"]);
+        assert_eq!(out.ok, ok, "{report}: {}\n{}", out.stdout, out.stderr);
+    }
+}
+
+/// A command that fails says so itself.
+#[test]
+fn a_tool_that_failed_without_a_report_is_told_by_its_exit() {
+    let repo = printing("eslint", "");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    repo.write("fearlezz.toml", &config.replace("cat report.txt", "exit 1"));
+    let out = repo.fz(&["run", "lint"]);
+    assert!(out.stdout.contains("fail lint (exit 1)"), "{}", out.stdout);
+}
+
+/// Any tool may write SARIF or jsonl, so the check says whether its own always does.
+#[test]
+fn a_check_can_say_whether_its_tool_may_be_silent() {
+    let ran = |run: &str, findings: &str| {
+        let config = format!(
+            "[check.lint]\nrun = '''{run}'''\nstage = \"working\"\nfindings = {findings}\n"
+        );
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        repo.fz(&["run", "lint"])
+    };
+    let file = "\"$FEARLEZZ_OUT/findings.sarif\"";
+    let clean = r#"{"runs":[{"results":[]}]}"#;
+    let strict = "{ read = \"sarif\", silent = false }";
+    for (run, findings, ok) in [
+        ("true".to_string(), "\"sarif\"", true),
+        ("true".into(), strict, false),
+        (format!("echo '{clean}'"), strict, true),
+        (format!("echo '{clean}' > {file}"), strict, true),
+        (format!(": > {file}"), strict, false),
+        // The words of a tool that wrote no file are no report.
+        (format!("echo No files to lint; : {file}"), strict, false),
+        ("true".into(), "{ read = \"jsonl\", silent = false }", false),
+        (
+            ": > \"$FEARLEZZ_OUT/findings.jsonl\"".into(),
+            "{ read = \"jsonl\", silent = false }",
+            true,
+        ),
+        ("true".into(), "{ read = \"eslint\", silent = true }", true),
+    ] {
+        let out = ran(&run, findings);
+        assert_eq!(
+            out.ok, ok,
+            "{run} {findings}: {}\n{}",
+            out.stdout, out.stderr
+        );
+        let told = out.stdout.contains("its tool left no findings report");
+        assert_eq!(told, !ok, "{run} {findings}: {}", out.stdout);
+    }
+    let out = ran("true", "{ read = \"yamllint\", silent = false }");
+    let said = "yamllint prints nothing when it finds nothing";
+    assert!(!out.ok && out.stderr.contains(said), "{}", out.stderr);
+}
+
+/// Each scanner of a built in piece writes its SARIF also when it finds nothing.
+#[test]
+fn a_built_in_scanner_that_leaves_no_report_fails() {
+    for (piece, check, tool) in [
+        ("safety", "gitleaks", "gitleaks"),
+        ("betterleaks", "betterleaks", "betterleaks"),
+        ("trufflehog", "trufflehog", "trufflehog"),
+        ("actions", "zizmor", "zizmor"),
+        ("biome", "biome-lint", "biome"),
+        ("oxlint", "oxlint", "oxlint"),
+        ("osv-scanner", "osv-scanner", "osv-scanner"),
+        ("python", "ruff", "ruff"),
+        ("go", "golangci-lint", "golangci-lint"),
+        ("kotlin", "ktlint", "ktlint"),
+        ("kotlin", "detekt", "detekt"),
+    ] {
+        let config = format!("use = [\"{piece}\"]\n[check.{check}]\nstage = \"working\"\n");
+        let repo = Repo::new(&config, &[("src/a.txt", OLD)]);
+        repo.branch("feat/x");
+        repo.fz(&["run", "--stage", "working", "--no-run"]);
+        repo.write("src/a.txt", &format!("{OLD}five\n"));
+        let bin = repo.path(&format!("node_modules/.bin/{tool}"));
+        executable(&bin, "#!/bin/sh\nexit 0\n");
+        let out = repo.fz(&["run", check]);
+        assert!(
+            out.stdout
+                .contains(&format!("fail {check}: its tool left no findings report")),
+            "{piece}: {}\n{}",
+            out.stdout,
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn letting_a_tool_be_silent_weakens_the_proof() {
+    let repo = printing("eslint", "[]");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let with = |findings: &str| {
+        repo.write(
+            "fearlezz.toml",
+            &config.replace("findings = \"eslint\"", &format!("findings = {findings}")),
+        );
+        repo.fz(&["run", "--ci"])
+    };
+    let out = with("{ read = \"eslint\", silent = true }");
+    assert!(!out.ok, "{}", out.stdout);
+    let line = "weakens lint: its tool may leave no findings report";
+    assert!(out.stdout.contains(line), "{}", out.stdout);
+    let out = with("{ read = \"eslint\", silent = false }");
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+}
+
+/// Silence is named beside whatever else a change weakens, also for one project's copy of a check,
+/// and naming the silence a tool may have already, or taking it away, weakens nothing.
+#[test]
+fn silence_is_named_beside_what_else_weakens_and_for_each_copy() {
+    let config = |silent: bool, lints: &str, more: &str| {
+        format!(
+            "[env]\nup = \"true\"\n[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\n\
+             stage = \"working\"\n{more}\n[check.lint.findings]\nread = \"eslint\"\n\
+             silent = {silent}\nlints = [\"eslint\"]\n[lints.eslint]\neqeqeq = \"gate\"\n{lints}"
+        )
+    };
+    let services = "needs = [\"services\"]";
+    let own = |silent: bool| format!("[check.\"lint/ee\".findings]\nsilent = {silent}\n");
+    let silent = |id: &str| format!("weakens {id}: its tool may leave no findings report");
+    let mut wrong = Vec::new();
+    for (what, was, now, expected) in [
+        (
+            "with a lint exception and no services",
+            config(false, "", services),
+            config(true, "no-var = \"off\"\n", ""),
+            vec![
+                "weakens lint/ee: it no longer gets the services of [env]".to_string(),
+                silent("lint/ee"),
+                "weakens lint/web: it no longer gets the services of [env]".to_string(),
+                silent("lint/web"),
+                "weakens lints.eslint.no-var: it is added at off, and without it a finding may be a gate".to_string(),
+            ],
+        ),
+        (
+            "one copy",
+            config(false, "", ""),
+            config(false, &own(true), ""),
+            vec![silent("lint/ee")],
+        ),
+        (
+            "taken away",
+            config(true, "", ""),
+            config(false, "", ""),
+            vec![],
+        ),
+        (
+            "one copy keeps what it had",
+            config(false, &own(true), ""),
+            config(false, &own(true), services),
+            vec![],
+        ),
+    ] {
+        let repo = Repo::new(&was, &[("web/package.json", "{}\n"), ("ee/package.json", "{}\n")]);
+        repo.branch("feat/x");
+        repo.write("fearlezz.toml", &now);
+        repo.commit("config");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("passed lint/ee"), "{what}: {out}");
+        let mut found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        found.sort_unstable();
+        expected.sort_unstable();
+        if found != expected {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A report the check of a project had to leave stays asked for when the project moves: by the
+/// shared check, whatever the new folder, and by a table of its own where the new folder holds the
+/// old project or lies in it. A project beside it that is silent by its own table may be another.
+#[test]
+fn a_project_that_moves_keeps_the_report_its_check_had_to_leave() {
+    let config = |findings: &str, own: &str| {
+        format!(
+            "[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\nstage = \"working\"\n\
+             {findings}\n{own}"
+        )
+    };
+    let strict = "findings = { read = \"eslint\" }";
+    let loose = "findings = { read = \"eslint\", silent = true }";
+    let own = |folder: &str, silent: bool| {
+        format!("[check.\"lint/{folder}\".findings]\nsilent = {silent}\n")
+    };
+    let none = String::new;
+    let silent = |folder: &str| {
+        vec![format!(
+            "weakens lint/{folder}: its tool may leave no findings report"
+        )]
+    };
+    let mut wrong = Vec::new();
+    for (what, was, now, gone, new, expected) in [
+        (
+            "renamed, silent by the shared check",
+            config(strict, &none()),
+            config(loose, &none()),
+            &["ee"][..],
+            &["app"][..],
+            silent("ee"),
+        ),
+        (
+            "renamed, another reader that may be silent",
+            config(strict, &none()),
+            config("findings = \"yamllint\"", &none()),
+            &["ee"],
+            &["app"],
+            silent("ee"),
+        ),
+        (
+            "renamed, no findings any more",
+            config(strict, &none()),
+            config("", &none()),
+            &["ee"],
+            &["app"],
+            vec!["weakens lint/ee: it no longer reports findings".into()],
+        ),
+        (
+            "joins one above, silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("a", true)),
+            &["a/b"],
+            &["a"],
+            silent("a/b"),
+        ),
+        (
+            "split, one silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("ee/x", true)),
+            &["ee"],
+            &["ee/x", "ee/y"],
+            silent("ee"),
+        ),
+        (
+            "renamed only",
+            config(strict, &none()),
+            config(strict, &none()),
+            &["ee"],
+            &["app"],
+            vec![],
+        ),
+        (
+            "beside it, silent by its own table",
+            config(strict, &none()),
+            config(strict, &own("tools", true)),
+            &["ee"],
+            &["tools"],
+            vec![],
+        ),
+        (
+            "beside it, silent as the shared check was",
+            config(loose, &own("ee", false)),
+            config(loose, &none()),
+            &["ee"],
+            &["tools"],
+            vec![],
+        ),
+        (
+            "removed",
+            config(strict, &none()),
+            config(strict, &none()),
+            &["ee"],
+            &[],
+            vec![],
+        ),
+    ] {
+        let mut files = vec![("web/package.json".to_string(), "{}\n")];
+        // A project that stays names what the shared check no longer asks, so it is only there
+        // where the shared check stays as it was.
+        if was.contains(strict) != now.contains(strict) {
+            files.clear();
+        }
+        for folder in gone {
+            files.push((format!("{folder}/package.json"), "{}\n"));
+            files.push((format!("{folder}/main.js"), "one\n"));
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let repo = Repo::new(&was, &files);
+        repo.branch("feat/x");
+        for folder in gone {
+            std::fs::remove_file(repo.path(&format!("{folder}/package.json"))).unwrap();
+        }
+        for folder in new {
+            repo.write(&format!("{folder}/package.json"), "{}\n");
+        }
+        repo.write("fearlezz.toml", &now);
+        repo.commit("move");
+        let out = repo.fz(&["run", "--ci"]).stdout;
+        assert!(out.contains("checks to run"), "{what}: {out}");
+        let found: Vec<&str> = out.lines().filter(|l| l.starts_with("weakens ")).collect();
+        if found != expected {
+            wrong.push(format!("{what}: {found:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A project above one that was removed whole, not joined, is another project.
+#[test]
+fn a_project_above_a_removed_one_may_be_silent_by_its_own_table() {
+    let config = "[check.lint]\nrun = \"echo '[]'\"\neach = \"package.json\"\nstage = \"working\"\n\
+                  findings = { read = \"eslint\" }\n";
+    let repo = Repo::new(
+        config,
+        &[("a/b/package.json", "{}\n"), ("a/b/main.js", "one\n")],
+    );
+    repo.branch("feat/x");
+    std::fs::remove_dir_all(repo.path("a/b")).unwrap();
+    repo.write("a/package.json", "{}\n");
+    let own = "[check.\"lint/a\".findings]\nsilent = true\n";
+    repo.write("fearlezz.toml", &format!("{config}{own}"));
+    repo.commit("another");
+    let out = repo.fz(&["run", "--ci"]).stdout;
+    assert!(out.contains("passed lint/a"), "{out}");
+    assert!(!out.contains("weakens"), "{out}");
+}
+
+/// The base commit's tool may leave no report where the change's does: what else the run there
+/// shows still counts.
+#[test]
+fn a_base_run_without_its_report_still_shows_its_pictures() {
+    let repo = Repo::new(
+        "[check.page]\nrun = [\"cp src/a.txt $FEARLEZZ_OUT/home.txt\", \"cat report.txt\"]\nstage = \"working\"\ntexts = \"home.txt\"\nfindings = \"eslint\"\n",
+        &[("src/a.txt", OLD), ("report.txt", "")],
+    );
+    repo.branch("feat/x");
+    repo.write("src/a.txt", "one\n");
+    repo.write("report.txt", "[]\n");
+    let out = repo.fz(&["run", "page"]);
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let look = "look page: 1 changed";
+    assert!(out.stdout.contains(look), "{}", out.stdout);
+}
+
+/// A run without its report that ran no tests either fails for that first, and still fails once
+/// the tool may leave no report.
+#[test]
+fn a_missing_report_does_not_hide_that_no_test_ran() {
+    let repo = printing("eslint", "");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let with = |silent: bool| {
+        let rest = format!(
+            "inputs = [\"src/**\"]\ntests = {{ count = '(\\d+) passed' }}\n\
+             findings = {{ read = \"eslint\", silent = {silent} }}"
+        );
+        repo.write(
+            "fearlezz.toml",
+            &config
+                .replace("cat report.txt", "echo '0 passed' >&2")
+                .replace("findings = \"eslint\"", &rest),
+        );
+    };
+    let none = "fail lint: it ran no tests, so it proves nothing";
+    with(false);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains(none), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("left no findings report"),
+        "{}",
+        out.stdout
+    );
+    with(true);
+    let stands = repo.fz(&[]).stdout;
+    assert!(stands.contains("lint failed"), "{stands}");
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok && out.stdout.contains(none), "{}", out.stdout);
+}
+
+/// A pass that does not say its tool left a report may stand on none. The inputs are the same,
+/// so what a person said of its pictures holds, and a check whose tool may be silent stands.
+#[test]
+fn a_stored_pass_that_may_have_had_no_report_runs_once_more() {
+    let before = |result: &mut serde_json::Value| {
+        result.as_object_mut().unwrap().remove("report");
+    };
+    for (read, report, again) in [
+        ("eslint", "[]", true),
+        ("sarif", "", false),
+        ("yamllint", "", false),
+    ] {
+        let repo = printing(read, report);
+        assert!(repo.fz(&["run", "lint"]).ok);
+        edit_stored(&repo, before);
+        let plan = repo.fz(&["--plan"]);
+        let fresh = plan.stdout.contains("needs a fresh run");
+        assert_eq!(fresh, again, "{read}: {}", plan.stdout);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{read}: {}", out.stdout);
+        assert_eq!(
+            !out.stdout.contains("1 reused"),
+            again,
+            "{read}: {}",
+            out.stdout
+        );
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{read}: {}", out.stdout);
+    }
+}
+
+/// Whether silence is allowed is no input of the check, so neither what it said under the other
+/// answer counts nor is the check called unstable for both.
+#[test]
+fn allowing_silence_or_no_longer_starts_the_check_over() {
+    let repo = printing("sarif", "");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    let say = |silent: bool| {
+        let findings = format!(
+            "inputs = [\"src/**\", \"report.txt\"]\nfindings = {{ read = \"sarif\", silent = {silent} }}"
+        );
+        repo.write(
+            "fearlezz.toml",
+            &config.replace("findings = \"sarif\"", &findings),
+        );
+    };
+    let run = |silent: bool| {
+        say(silent);
+        let out = repo.fz(&["run", "lint"]);
+        assert_eq!(out.ok, silent, "{}\n{}", out.stdout, out.stderr);
+        let all = format!("{}{}", out.stdout, repo.fz(&["--plan"]).stdout);
+        assert!(!all.contains("unstable"), "{all}");
+        out.stdout.contains("1 reused")
+    };
+    assert!(!run(true));
+    assert!(!run(false));
+    // Nothing is left to fix, so where the work stands no longer says so.
+    let stands = || repo.fz(&[]).stdout;
+    assert!(stands().contains("lint failed"), "{}", stands());
+    say(true);
+    assert!(!stands().contains("fail"), "{}", stands());
+    assert!(!stands().contains("fix lint"), "{}", stands());
+    assert!(run(true));
+}
+
+/// A run that failed for more than its missing report still counts once silence is allowed.
+#[test]
+fn a_failure_with_another_cause_than_the_missing_report_is_not_forgotten() {
+    let repo = printing("sarif", "");
+    let config = std::fs::read_to_string(repo.path("fearlezz.toml")).unwrap();
+    // What the runner says is no input, as with a flaky test.
+    let said = tempfile::NamedTempFile::new().unwrap();
+    let env = [("SAID", said.path().to_str().unwrap())];
+    let run = |silent: bool, says: &str| {
+        std::fs::write(said.path(), says).unwrap();
+        let rest = format!(
+            "inputs = [\"src/**\"]\nenv = [\"SAID\"]\n\
+             tests = {{ count = '(\\d+) passed', failed = '(?m)^failed: (.+)$' }}\n\
+             findings = {{ read = \"jsonl\", silent = {silent} }}"
+        );
+        repo.write(
+            "fearlezz.toml",
+            &config
+                .replace("cat report.txt", "cat \"$SAID\"")
+                .replace("findings = \"sarif\"", &rest),
+        );
+        repo.fz_env(&["run", "lint"], &env)
+    };
+    let out = run(true, "1 passed\n");
+    assert!(out.ok, "{}\n{}", out.stdout, out.stderr);
+    let out = run(false, "1 passed\nfailed: adds\n");
+    assert!(!out.ok, "{}", out.stdout);
+    let out = run(true, "1 passed\n");
+    assert!(!out.stdout.contains("1 reused"), "{}", out.stdout);
+    assert!(out.stdout.contains("unstable lint"), "{}", out.stdout);
+}
+
+/// Some tools say nothing when they found nothing.
 #[test]
 fn a_tool_that_leaves_no_report_still_passes() {
     let out = reporting("rm \"$FEARLEZZ_OUT/findings.jsonl\"", "\"jsonl\"").fz(&["run", "lint"]);

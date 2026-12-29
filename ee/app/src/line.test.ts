@@ -4,6 +4,7 @@ import type { SaidAsk, Saying } from "./proof";
 
 const yes = (picture: string): Saying => ({ check: "screens", picture, say: "looks_right", key: `${picture} shows` });
 const back = (picture: string): Saying => ({ check: "screens", picture, say: "take_back" });
+const mine = (picture: string): Saying => ({ ...back(picture), own: true, mine: true });
 
 /** What reached the host, each answered only when the test says. */
 type Sent = { path: string; body: SaidAsk; keepalive: boolean; answer: (body?: object, status?: number) => void };
@@ -195,6 +196,23 @@ describe("leaving the page", () => {
     expect(then.map((s) => [names(s), !!s.body.rest])).toEqual([[["undo a"], false], [["undo b"], true]]);
   });
 
+  test("of undos of one picture the one that takes back most goes, whichever came last", async () => {
+    const everyones = await left(() => [tell("r1", [back("a")]), tell("r1", [yes("a")]), tell("r1", [mine("a")])]);
+    expect(everyones.flatMap((s) => s.body.said)).toEqual([back("a")]);
+    const later = await left(() => [tell("r1", [mine("a")]), tell("r1", [back("a")])]);
+    expect(later.flatMap((s) => s.body.said)).toEqual([back("a")]);
+    const own = await left(() => [tell("r1", [mine("a")]), tell("r1", [back("a")], true)]);
+    expect(own.map((s) => [s.body.said, !!s.body.rest])).toEqual([[[mine("a")], false]]);
+    const all = await left(() => [tell("r1", [back("a")], true), tell("r1", [mine("a")])]);
+    expect(all.map((s) => [s.body.said, !!s.body.rest])).toEqual([[[mine("a")], false]]);
+  });
+
+  test("a yes and the undo of one's own, both waiting, leave as the undo alone, which names one under way", async () => {
+    const then = await left(() => [tell("r1", [yes("fresh")]), tell("r1", [mine("fresh"), mine("first")])]);
+    expect(then.flatMap((s) => s.body.said)).toEqual([mine("fresh"), mine("first")]);
+    expect(then[0]!.body.after).toEqual([sent[0]!.body.id!]);
+  });
+
   test("a later word on the same picture of another run names what is under way", async () => {
     const then = await left(() => [tell("r1", [back("first")]), tell("r2", [yes("first")])]);
     expect(then.map((s) => s.body.after)).toEqual([[sent[0]!.body.id!], [sent[0]!.body.id!, sent[1]!.body.id!]]);
@@ -202,6 +220,7 @@ describe("leaving the page", () => {
 
   /** Leaves with `say` waiting behind an ask under way, and what was then sent. */
   const left = async (say: () => Promise<unknown>[]) => {
+    sent = [];
     const all = [tell("r1", [yes("first")])];
     await settle();
     const waits = say();

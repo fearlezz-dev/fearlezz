@@ -43,6 +43,11 @@ fn back(k: usize) -> Value {
     json!({"check": "screens", "picture": picture(k), "say": "take_back"})
 }
 
+/// The person's Undo of what they said last.
+fn mine(k: usize) -> Value {
+    json!({"check": "screens", "picture": picture(k), "say": "take_back", "own": true, "mine": true})
+}
+
 fn snapshot(pull: u64) -> Value {
     live(&format!("/owner/review/pull/{pull}"), &[]).json()
 }
@@ -482,4 +487,91 @@ pub(crate) fn taking_everything_back_leaves_words_on_other_content() {
         .map(|v| &v["by"])
         .collect();
     assert_eq!(by, ["admin", "admin"], "{now:#}");
+}
+
+/// Who said each looks right that stands on the work, by its picture.
+fn givers(snapshot: &Value) -> Vec<(String, String)> {
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let mut given: Vec<_> = snapshot["verdicts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| (word(&v["picture"]), word(&v["by"])))
+        .collect();
+    given.sort();
+    given
+}
+
+pub(crate) fn undoing_ones_last_leaves_everyone_elses_and_nothing_of_ones_own() {
+    let first = Job::pull("owner/review", 184, "review/undo-mine").at(&commit("a184"), 1184);
+    let run = proven_stills(&first, "mine older", 3);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let ask = |run: &str, cookie: &str, said: Vec<Value>| {
+        say(run, "said", Some(cookie), &[], &json!({ "said": said }))
+    };
+    // Before the push the admin said the first looks right, and the writer the second.
+    all_taken(&ask(&run, &admin, vec![right(0, "mine older")]));
+    all_taken(&ask(&run, &writer, vec![right(1, "mine older")]));
+
+    // The writer says all three look right now, and the admin the third since.
+    let run = proven_stills(&first.at(&commit("b184"), 2184), "mine", 3);
+    let all = (0..3).map(|k| right(k, "mine")).collect();
+    all_taken(&ask(&run, &writer, all));
+    all_taken(&ask(&run, &admin, vec![right(2, "mine")]));
+
+    let undo = || (0..3).map(mine).collect();
+    all_taken(&ask(&run, &writer, undo()));
+    let theirs = [0, 2].map(|k| (picture(k), "admin".to_owned()));
+    let now = snapshot(184);
+    assert_eq!(givers(&now), theirs, "{now:#}");
+    // The older one holds for what the picture showed then alone.
+    let standing: Vec<&Value> = (0..3)
+        .map(|k| &now["review"]["pictures"][k]["standing"])
+        .collect();
+    assert_eq!(standing, ["waits", "waits", "looks_right"], "{now:#}");
+    // With nothing of theirs left it changes nothing.
+    all_taken(&ask(&run, &writer, undo()));
+    assert_eq!(givers(&snapshot(184)), theirs, "said again");
+
+    // The old pictures again: the admin's word on the first holds, and nothing of the writer's.
+    proven_stills(&first.at(&commit("c184"), 3184), "mine older", 3);
+    let now = snapshot(184);
+    let standing: Vec<&Value> = (0..3)
+        .map(|k| &now["review"]["pictures"][k]["standing"])
+        .collect();
+    assert_eq!(standing, ["looks_right", "waits", "waits"], "{now:#}");
+}
+
+pub(crate) fn a_looks_right_and_its_undo_in_one_ask_come_to_nothing() {
+    let job = Job::pull("owner/review", 185, "review/undo-at-once").at(&commit("a185"), 1185);
+    let run = proven_stills(&job, "at once", 2);
+    let writer = sign_in("writer-code", "/");
+    let both = json!({ "said": [right(0, "at once"), right(1, "at once"), mine(0)] });
+    all_taken(&say(&run, "said", Some(&writer), &[], &both));
+    right_on(&snapshot(185), &[picture(1)]);
+    // Said again after its undo it stands.
+    let again = json!({ "said": [mine(1), right(1, "at once")] });
+    all_taken(&say(&run, "said", Some(&writer), &[], &again));
+    right_on(&snapshot(185), &[picture(1)]);
+
+    // Sent as the page is left, it holds though the looks right arrives after it.
+    let undo = json!({ "said": [mine(0)], "id": "undo", "after": ["yes"] });
+    all_taken(&say(&run, "said", Some(&writer), &[], &undo));
+    let late = json!({ "said": [right(0, "at once")], "id": "yes" });
+    assert_eq!(
+        refused(&say(&run, "said", Some(&writer), &[], &late)),
+        [0],
+        "the undo came first"
+    );
+    right_on(&snapshot(185), &[picture(1)]);
+
+    // `own` alone, as an older page says it of a film, never takes anything back on a still.
+    let own = json!({ "said": [{"check": "screens", "picture": picture(1), "say": "take_back", "own": true}] });
+    assert_eq!(
+        refused(&say(&run, "said", Some(&writer), &[], &own)),
+        [0],
+        "`own` alone on a still"
+    );
+    right_on(&snapshot(185), &[picture(1)]);
 }

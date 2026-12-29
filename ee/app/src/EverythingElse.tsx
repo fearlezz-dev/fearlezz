@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
-import { type Kept, type Left, countOf, screensIn, stillLeft } from "./left";
+import { type Kept, type Left, countOf, screensIn, stillLeft, varyingWait } from "./left";
 import type { Shown } from "./pictures";
 import type { Refused } from "./review";
 import { Button } from "./parts/Button";
@@ -194,9 +194,12 @@ export function EverythingElse(props: {
                 <Show when={still().more}>{still().more} came since and {still().more === 1 ? "is" : "are"} not in it.</Show>
               </p>
             </Show>
-            <Show when={out().length}>
-              <ul class="rv-else-out" id="rv-else-out" aria-label="Left out">
+            <Show when={out().length || props.left.varying}>
+              {/* No name of its own: a screen reader would say that in place of the lines, which the
+                  panel is described by. */}
+              <ul class="rv-else-out" id="rv-else-out">
                 <For each={out()}>{([n, why]) => <li>{n} {why}: left as {n === 1 ? "it is" : "they are"}</li>}</For>
+                <Show when={props.left.varying}>{(n) => <li>{varyingWait(n())}</li>}</Show>
               </ul>
             </Show>
             <div class="act">
