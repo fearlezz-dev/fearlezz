@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.9](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.8...v0.18.9) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failed test that prints report tags no longer passes ([#297](https://github.com/fearlezz-dev/fearlezz/issues/297)) ([5bf0ead](https://github.com/fearlezz-dev/fearlezz/commit/5bf0eadc2f9b628383f6d19b442161f747330423))
+
 ## [0.18.8](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.7...v0.18.8) (2026-12-29)
 
 
