@@ -1852,11 +1852,12 @@ function ReviewBar(props: {
   // A press of the mouse or a finger does what its button said as it began: what another person says
   // before it is let go never turns it into taking back theirs. A press by key is of what stands as it clicks.
   let began: { undoing: Undoing; pressed: boolean; run: string; key: string; reach: ({ shown: Shown } & Stood)[] } | undefined;
-  /** The looks right that stands on a picture, and its open notes. */
-  type Stood = { verdict: string; notes: Note[] };
+  /** The looks right that stands on a picture, and the words of its open notes by id: copies, since a live
+   * update changes a note in place. */
+  type Stood = { verdict: string; notes: Map<string, string> };
   const stood = (q: Shown): Stood => {
     const v = verdictOf(props.state, props.run, q);
-    return { verdict: `${v?.by} ${v?.at}`, notes: notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }) => note) };
+    return { verdict: `${v?.by} ${v?.at}`, notes: new Map(notesOn(props.state, q.check, q.picture.name, props.run).map(({ note }): [string, string] => [note.id, note.words])) };
   };
   onMount(() => {
     const begin = () =>
@@ -1883,9 +1884,9 @@ function ReviewBar(props: {
     // words on this one that are new: another person's note, or any note edited, which anyone may do.
     // One another person answered or made a note on since is left out.
     const noted = (q: (typeof at.reach)[number]) =>
-      stood(q.shown).notes.some((n) => {
-        const was = q.notes.find((o) => o.id === n.id);
-        return was ? was.words !== n.words : n.by !== by();
+      notesOn(props.state, q.shown.check, q.shown.picture.name, props.run).some(({ note }) => {
+        const was = q.notes.get(note.id);
+        return was === undefined ? note.by !== by() : was !== note.words;
       });
     if (at.key !== props.shown.key || at.run !== props.run.id || at.reach.some((q) => q.shown.key === at.key && noted(q))) return;
     const list = at.reach.filter((q) => stood(q.shown).verdict === q.verdict && !noted(q)).map((q) => q.shown);
