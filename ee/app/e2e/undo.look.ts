@@ -233,3 +233,52 @@ test("Undo of the last looks right elsewhere asks nothing once another person ga
   await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
   expect(asked.slice(1)).toEqual([]);
 });
+
+test("a looks right being pressed still says what waits beside the one another person gave meanwhile", async ({ page }) => {
+  // A film's looks right is of the still beside it too.
+  const [film, still] = ["profile/desktop/light.webm", "profile/desktop/light.png"];
+  const { asked, says } = await open(page, WORK["no-before"]!.world, film);
+  await during(page, TOGGLE, async () => {
+    says(THEM, film);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  await expect.poll(() => asked.map((said) => said.map((s) => [s.say, s.picture]))).toEqual([[["looks_right", still]]]);
+});
+
+test("a key pressed while the mouse is down on Undo never makes letting go take back another person's", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await yes(page);
+  says(ME);
+  await pick(page, keyOf(LIGHT));
+  await expect(page.locator("[data-review]")).toContainText(`by ${ME}`);
+  await during(page, TOGGLE, async () => {
+    await page.keyboard.press("u");
+    await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "none");
+    says(THEM);
+    await expect(page.locator("[data-review]")).toContainText(`by ${THEM}`);
+  });
+  await expect.poll(() => asked.slice(1)).toEqual([[mine(LIGHT)], [mine(LIGHT)]]);
+  await expect(verdict(page, LIGHT)).toHaveAttribute("data-verdict", "looks_right");
+});
+
+test("a looks right said by key while the mouse is down on Undo is still the last one to undo", async ({ page }) => {
+  const { asked, says } = await open(page);
+  await yes(page);
+  says(ME);
+  const next = (await stage(page).getAttribute("data-key"))!;
+  await pick(page, keyOf(LIGHT));
+  await during(page, TOGGLE, async () => {
+    // On to the next, which then looks right too.
+    await page.keyboard.press("y");
+    await expect(stage(page)).toHaveAttribute("data-key", next);
+    await onScreen(page);
+    await page.keyboard.press("y");
+    await expect(page.locator(`[data-picture="${next}"]`)).toHaveAttribute("data-verdict", "looks_right");
+  });
+  await expect.poll(() => asked[2]).toEqual([mine(LIGHT)]);
+  const said = asked[1]!.map((s) => mine(s.picture));
+  expect(said.map((s) => keyOf(s.picture))).toContain(next);
+  await pick(page, next);
+  await page.keyboard.press("u");
+  await expect.poll(() => asked[3]).toEqual(said);
+});
