@@ -1676,9 +1676,16 @@ impl Check {
         self.findings.as_ref().is_some_and(|f| !f.silent)
     }
 
-    /// Whether it reads a report its test runner wrote, JUnit or coverage.
-    pub(crate) fn reads_test_reports(&self) -> bool {
-        matches!(self.tests, Some(crate::counts::Reader::Junit(_))) || self.coverage.is_some()
+    /// The first of [`crate::read::READERS`] whose pass of this check stands: the newest one that
+    /// changed how a report its test runner writes is read, JUnit or coverage, or any without one.
+    pub(crate) fn needs_reader(&self) -> u32 {
+        let junit = matches!(self.tests, Some(crate::counts::Reader::Junit(_)));
+        let tests = if junit { crate::read::JUNIT_READER } else { 0 };
+        let coverage = self
+            .coverage
+            .as_ref()
+            .map_or(0, |_| crate::read::COVERAGE_READER);
+        tests.max(coverage)
     }
 
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz

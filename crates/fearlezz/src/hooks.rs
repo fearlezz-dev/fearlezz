@@ -86,6 +86,137 @@ impl Agent {
             }),
         }
     }
+
+    /// Puts the project's own hooks of `file`, the agent's settings file as it is, into
+    /// `wanted`, what Fearlezz is about to write there: each event is one list, and merging
+    /// replaces a list whole. An event whose list the config names itself stays as it says.
+    /// Fails, saying what is wrong, when `file`, its `hooks` or a list Fearlezz's own joins has
+    /// another shape, since what it holds would be lost.
+    pub(crate) fn keep_project_hooks(self, file: &Value, wanted: &mut Value) -> Result<(), String> {
+        let Some(wanted) = wanted.get_mut("hooks").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        let keys = file
+            .as_object()
+            .ok_or_else(|| wrong_shape("the file", file, "an object"))?;
+        let Some(there) = keys.get("hooks") else {
+            return Ok(());
+        };
+        let there = there
+            .as_object()
+            .ok_or_else(|| wrong_shape("hooks", there, "an object"))?;
+        let shipped = self.settings();
+        let events = shipped.get("hooks").and_then(Value::as_object);
+        for (event, own) in events.into_iter().flatten() {
+            if let Some(list) = wanted.get_mut(event)
+                && list == own
+                && let Some([entry]) = list.as_array().map(Vec::as_slice)
+                && let Some(there) = there.get(event)
+            {
+                let there = there
+                    .as_array()
+                    .ok_or_else(|| wrong_shape(&format!("hooks.{event}"), there, "a list"))?;
+                *list = Value::Array(beside(there, entry));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Says that `value`, at `place` in a hooks file, is not what belongs there.
+fn wrong_shape(place: &str, value: &Value, belongs: &str) -> String {
+    let is = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    };
+    format!("{place} is {is}, not {belongs}, so writing the hooks would overwrite it")
+}
+
+/// `there`, one event's list, with `own`, Fearlezz's entry, in it once: where its first one was,
+/// else at the end. An entry is a hook (Cursor) or a group of them under a matcher (Claude Code,
+/// Codex). A group the project shares with Fearlezz's hook keeps both, unless the hook would not
+/// run there as Fearlezz means it.
+fn beside(there: &[Value], own: &Value) -> Vec<Value> {
+    let own_hook = hooks_of(own).and_then(<[Value]>::first).unwrap_or(own);
+    let call = command_of(own_hook)
+        .split(" || ")
+        .next()
+        .unwrap_or_default();
+    let is_own = |hook: &Value| only_calls(command_of(hook), call);
+    let mut out = Vec::new();
+    let mut placed = false;
+    for entry in there {
+        let hooks = hooks_of(entry).unwrap_or(std::slice::from_ref(entry));
+        if !hooks.iter().any(is_own) {
+            out.push(entry.clone());
+        } else if hooks.iter().all(is_own) {
+            if !placed {
+                out.push(own.clone());
+                placed = true;
+            }
+        } else {
+            let fits = around_hooks(entry) == around_hooks(own);
+            let mut kept = Vec::new();
+            for hook in hooks {
+                if !is_own(hook) {
+                    kept.push(hook.clone());
+                } else if fits && !placed {
+                    kept.push(own_hook.clone());
+                    placed = true;
+                }
+            }
+            let mut group = entry.clone();
+            if let Some(hooks) = group.get_mut("hooks") {
+                *hooks = Value::Array(kept);
+            }
+            out.push(group);
+        }
+    }
+    if !placed {
+        out.push(own.clone());
+    }
+    out
+}
+
+/// The hooks of a group, when `entry` is one.
+fn hooks_of(entry: &Value) -> Option<&[Value]> {
+    entry.get("hooks")?.as_array().map(Vec::as_slice)
+}
+
+/// What a group says beside its hooks, such as its matcher.
+fn around_hooks(group: &Value) -> Vec<(&String, &Value)> {
+    let mut around: Vec<_> = group
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "hooks")
+        .collect();
+    around.sort_by_key(|(key, _)| *key);
+    around
+}
+
+fn command_of(hook: &Value) -> &str {
+    hook.get("command")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// Whether `command` does nothing but `call`: alone, or as this or an older Fearlezz wrote it,
+/// with `|| true` or with `|| printf` of one single quoted word. One that does more may be the
+/// project's, which only a person can tell.
+fn only_calls(command: &str, call: &str) -> bool {
+    command.strip_prefix(call).is_some_and(|rest| {
+        rest.is_empty()
+            || rest == " || true"
+            || rest
+                .strip_prefix(r" || printf '%s\n' '")
+                .and_then(|told| told.strip_suffix('\''))
+                .is_some_and(|told| !told.contains('\''))
+    })
 }
 
 /// What the agent's hook input says, in the terms Fearlezz judges.

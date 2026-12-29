@@ -35,6 +35,10 @@ pub(crate) fn ran(
             && result.joined_judged
             && crate::joined::may_hide(check, result.exit_code))
         .then_some(true),
+        recording_judged: (result.outcome == Outcome::Passed
+            && result.recording_judged
+            && crate::record::may_hide(check, result.exit_code))
+        .then_some(true),
         readers: (result.readers > 0).then_some(result.readers),
         run: check.run().trim().to_string(),
         stage: stage.to_string(),
@@ -59,6 +63,13 @@ pub(crate) fn ran(
         red: None,
         log: Some(result.log.clone()),
     }
+}
+
+/// Whether `pass` of `check` says all that its exit needed was judged, where an older Fearlezz let
+/// findings explain too much: a joined command that never ran, or a recording that failed.
+pub(crate) fn exit_judged(check: &crate::config::Check, pass: &Check) -> bool {
+    (pass.joined_judged.is_some() || !crate::joined::may_hide(check, pass.exit_code))
+        && (pass.recording_judged.is_some() || !crate::record::may_hide(check, pass.exit_code))
 }
 
 /// Why a check did not run here.
@@ -120,6 +131,7 @@ pub(crate) fn not_run(check: &crate::config::Check, stage: &str, away: &Away) ->
         proofs_read: None,
         report_left: None,
         joined_judged: None,
+        recording_judged: None,
         readers: None,
         run: check.run().trim().to_string(),
         stage: stage.to_string(),

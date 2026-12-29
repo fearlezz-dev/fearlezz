@@ -17,7 +17,6 @@ use fearlezz_proof::why::{Generated, NoPreview, Why};
 use crate::config::Check;
 use crate::files::{sha256_hex, write_atomic};
 use crate::lease::{Lease, Mode};
-use crate::read::READERS;
 use crate::title::Whose;
 
 /// What a run left of the findings report its check reads.
@@ -27,6 +26,14 @@ pub(crate) enum Report {
     Left,
     /// None, though its tool always leaves one, and that alone failed the run.
     Missing,
+}
+
+/// What alone failed a run whose exit does not say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Cause {
+    /// Its recording did not get what the check asks for.
+    Recording,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,13 +100,21 @@ pub(crate) struct RunResult {
     /// results stored before that, whose findings may have explained that it never did.
     #[serde(default)]
     pub joined_judged: bool,
-    /// The [`READERS`] that judged its test and coverage reports; 0 in results stored before
-    /// one that breaks off failed its check.
+    /// It was judged by a Fearlezz that lets no finding explain a recording that failed. False in
+    /// results stored before that.
+    #[serde(default)]
+    pub recording_judged: bool,
+    /// The [`crate::read::READERS`] that judged its test and coverage reports; 0 in results stored
+    /// before one that breaks off failed its check.
     #[serde(default)]
     pub readers: u32,
     /// Why it failed, known where it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
+    /// What alone failed it, where `why` holds only its exit: an older Fearlezz skips a result
+    /// with a reason it does not know, and may reuse a pass before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
     /// What a result stored before `why` said instead, read only to derive it.
     #[serde(flatten, skip_serializing)]
     pub(crate) before_why: BeforeWhy,
@@ -110,7 +125,10 @@ pub(crate) struct RunResult {
 impl RunResult {
     /// Why this failed run failed.
     pub(crate) fn failure(&self) -> Why {
-        self.why.clone().unwrap_or(Why::Exit(self.exit_code))
+        match self.cause {
+            Some(Cause::Recording) => Why::Unrecorded,
+            None => self.why.clone().unwrap_or(Why::Exit(self.exit_code)),
+        }
     }
 
     /// It never got to say anything about its inputs, so it proves nothing either way.
@@ -120,18 +138,19 @@ impl RunResult {
 
     /// A pass of `check` that does not say its findings, JUnit or coverage reports could be read
     /// to their end, or that a findings report was there though its tool always leaves one, or
-    /// whose findings may hide a joined command that never ran: the check runs once more, and
-    /// until then this says nothing about its inputs. It is no failure either, so the run that
-    /// replaces it makes nothing unstable. The key stays, since what a person said of a check's
-    /// pictures holds while it does. So does a failure for a missing report alone say nothing
-    /// once the tool may leave none.
+    /// whose findings may hide a joined command that never ran or a recording that failed: the
+    /// check runs once more, and until then this says nothing about its inputs. It is no failure
+    /// either, so the run that replaces it makes nothing unstable. The key stays, since what a
+    /// person said of a check's pictures holds while it does. So does a failure for a missing
+    /// report alone say nothing once the tool may leave none.
     pub(crate) fn may_be_unread(&self, check: &Check) -> bool {
         let findings = !self.reports_read && self.parts.contains_key(FINDINGS_PART);
         let missing = check.always_reports() && self.report != Some(Report::Left);
-        let tests = self.readers < READERS && check.reads_test_reports();
+        let tests = self.readers < check.needs_reader();
         let joined = !self.joined_judged && crate::joined::may_hide(check, self.exit_code);
+        let recording = !self.recording_judged && crate::record::may_hide(check, self.exit_code);
         match self.outcome {
-            Outcome::Passed => findings || missing || tests || joined,
+            Outcome::Passed => findings || missing || tests || joined || recording,
             Outcome::Failed => !check.always_reports() && self.report == Some(Report::Missing),
         }
     }
@@ -654,6 +673,7 @@ fn inventory(dir: &Path, key: &str, retained: &mut looks::Retained) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::READERS;
 
     /// A failed result as Fearlezz stored it before results kept their `why`.
     const BEFORE_WHY: &str = r#"{
@@ -699,5 +719,57 @@ mod tests {
             &spec.exits,
         );
         assert_eq!(definition(&spec.judged()), definition(&before));
+    }
+
+    /// Findings used to explain the exit of a command whose recording failed, so a pass from then
+    /// that may be one says nothing, here or in a proof of CI. Any other still stands.
+    #[test]
+    fn a_pass_that_may_hide_a_failed_recording_says_nothing_until_it_ran_once_more() {
+        let project = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(project.path())
+            .status();
+        assert!(init.unwrap().success());
+        let check = |lines: &str| {
+            let config = format!("[check.app]\nrun = \"app\"\nstage = \"look\"\n{lines}\n");
+            fs::write(project.path().join("fearlezz.toml"), config).unwrap();
+            let config = crate::config::Config::load(project.path(), project.path()).unwrap();
+            config.checks.into_iter().find(|c| c.id == "app").unwrap()
+        };
+        let record = "record = { still = \"home\" }";
+        let both = format!("{record}\nfindings = \"jsonl\"");
+        for (lines, exit, hides) in [
+            (both.as_str(), Some(1), true),
+            // Its recording worked, or no finding would have passed it.
+            (&both, Some(0), false),
+            (&both, Some(2), false),
+            (&both, None, false),
+            (record, Some(1), false),
+            ("findings = \"jsonl\"", Some(1), false),
+        ] {
+            let check = check(lines);
+            for judged in [false, true] {
+                let mut pass = serde_json::json!({
+                    "id": "1", "check": "app", "key": "k", "parts": {}, "tree": "t",
+                    "journal": "j", "stage": "look", "outcome": "passed", "exit_code": exit,
+                    "started_at": "2026-12-28T00:00:00Z", "duration_ms": 1, "proofs": [],
+                    "reports_read": true, "joined_judged": true, "readers": READERS,
+                    "dir": "/r", "log": "/r/log"
+                });
+                if judged {
+                    pass["recording_judged"] = true.into();
+                }
+                let pass: RunResult = serde_json::from_value(pass).unwrap();
+                let says_nothing = hides && !judged;
+                assert_eq!(pass.may_be_unread(&check), says_nothing, "{lines} {exit:?}");
+                let shown = crate::proof::ran(&check, "look", &pass, None);
+                let stands = crate::proof::exit_judged(&check, &shown);
+                assert_eq!(stands, !says_nothing, "{lines} {exit:?}");
+                let shown = serde_json::to_value(&shown).unwrap();
+                let said = shown.get("recording_judged").is_some();
+                assert_eq!(said, hides && judged, "{shown}");
+            }
+        }
     }
 }

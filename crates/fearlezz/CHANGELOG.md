@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.18.9](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.8...v0.18.9) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failed test that prints report tags no longer passes ([#297](https://github.com/fearlezz-dev/fearlezz/issues/297)) ([5bf0ead](https://github.com/fearlezz-dev/fearlezz/commit/5bf0eadc2f9b628383f6d19b442161f747330423))
+
+## [0.18.8](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.7...v0.18.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* setup sync keeps a project's own agent hooks ([#295](https://github.com/fearlezz-dev/fearlezz/issues/295)) ([3e2dd26](https://github.com/fearlezz-dev/fearlezz/commit/3e2dd26648708782d0c7c5397351373a2206ea2f))
+
+## [0.18.7](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.6...v0.18.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* a check whose recording failed never passes, and says that its recording failed ([#293](https://github.com/fearlezz-dev/fearlezz/issues/293)) ([1d8268e](https://github.com/fearlezz-dev/fearlezz/commit/1d8268e7be8e9189dd941c3b64fd8c10f0578cb0))
+
 ## [0.18.6](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.5...v0.18.6) (2026-12-29)
 
 
