@@ -1676,16 +1676,26 @@ impl Check {
         self.findings.as_ref().is_some_and(|f| !f.silent)
     }
 
-    /// The first of [`crate::read::READERS`] whose pass of this check stands: the newest one that
-    /// changed how a report its test runner writes is read, JUnit or coverage, or any without one.
-    pub(crate) fn needs_reader(&self) -> u32 {
+    /// The first of [`crate::read::READERS`] whose pass of this check stands when its command ended
+    /// with `exit`: the newest one that changed how a report its test runner writes is read, JUnit or
+    /// coverage, or a cargo build whose findings explain that it failed, or any without one.
+    pub(crate) fn needs_reader(&self, exit: Option<i32>) -> u32 {
         let junit = matches!(self.tests, Some(crate::counts::Reader::Junit(_)));
         let tests = if junit { crate::read::JUNIT_READER } else { 0 };
         let coverage = self
             .coverage
             .as_ref()
             .map_or(0, |_| crate::read::COVERAGE_READER);
-        tests.max(coverage)
+        let excused = self
+            .findings
+            .as_ref()
+            .is_some_and(|f| f.read == Reader::Cargo && exit != Some(0) && f.explains(exit));
+        let cargo = if excused {
+            crate::read::CARGO_READER
+        } else {
+            0
+        };
+        tests.max(coverage).max(cargo)
     }
 
     /// What it runs, as shown: its one command, its steps one per line, or the work Fearlezz

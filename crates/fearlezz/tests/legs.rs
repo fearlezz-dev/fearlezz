@@ -1184,6 +1184,47 @@ fn a_pass_of_the_base_that_may_hide_a_joined_command_that_never_ran_runs_once_mo
     }
 }
 
+/// An older Fearlezz passed a build script that failed beside an old lint: only a pass of cargo's
+/// findings that ended badly runs once more.
+#[test]
+fn a_pass_of_the_base_that_may_hide_a_failed_build_script_runs_once_more() {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"old","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"ui/app.rs","line_start":1,"line_end":1}],"children":[]}}"#;
+    let ended = |built: bool, exit: u8| {
+        format!(
+            "echo '{old}'; echo '{{\"reason\":\"build-finished\",\"success\":{built}}}'; exit {exit}"
+        )
+    };
+    let warned = ended(true, 0).replace("\"error\"", "\"warning\"");
+    let tested = "echo '<testsuite><testcase name=\"a\"/></testsuite>' > $FEARLEZZ_OUT/junit.xml; ";
+    let cargo = "findings = \"cargo\"";
+    for (run, read, again) in [
+        (ended(false, 101), cargo, true),
+        (warned, cargo, false),
+        (tested.to_owned(), "tests = \"junit\"", false),
+        (
+            format!("{tested}{}", ended(false, 101)),
+            "findings = \"cargo\"\ntests = \"junit\"",
+            true,
+        ),
+    ] {
+        let findings = format!("run = '''{run}'''\n{read}");
+        let config = CONFIG.replace("run = \"echo run >> .runs/ui\"", &findings);
+        assert_ne!(config, CONFIG);
+        let repo = repo_with(&config);
+        repo.branch("feat/x");
+        repo.write("src/lib.rs", "fn b() {}\n");
+        repo.commit("change");
+        base_proof(&repo);
+        assert_eq!(planned(&repo), ["linux", "mac"], "{run}");
+        edit_base(&repo, |p| {
+            assert_eq!(ui(p)["outcome"], "passed", "{run}");
+            assert_eq!(ui(p)["readers"], 4, "{run}");
+            ui(p)["readers"] = 3.into();
+        });
+        assert_eq!(planned(&repo).contains(&"mac/ui".into()), again, "{run}");
+    }
+}
+
 /// Of a check that joins commands, counts its tests and whose tool always leaves a findings report,
 /// a pass has to say all four were judged: none of them speaks for another.
 #[test]

@@ -20,18 +20,21 @@ pub(crate) const STDOUT: &str = "stdout.txt";
 /// The file in a run's folder that holds everything it printed but a stdout kept apart.
 pub(crate) const LOG: &str = "output.log";
 
-/// Which reading of test and coverage reports judged a run, counted up when a report that
-/// passed before fails: 1 fails one that breaks off or that nobody can read, 2 a JUnit report with
-/// a failure that a skip or tags a test printed hid, 3 one with a failure that a comment or CDATA a
-/// test printed hid. Stored with each result, never part of its key,
-/// by which verdicts on pictures hold.
-pub(crate) const READERS: u32 = 3;
+/// Which reading of test and coverage reports, and of cargo's builds, judged a run, counted up when
+/// one that passed before fails: 1 fails a report that breaks off or that nobody can read, 2 a JUnit
+/// report with a failure that a skip or tags a test printed hid, 3 one with a failure that a comment
+/// or CDATA a test printed hid, 4 a cargo build whose failed build script an old lint hid. Stored
+/// with each result, never part of its key, by which verdicts on pictures hold.
+pub(crate) const READERS: u32 = 4;
 
 /// The first of [`READERS`] that reads a JUnit report as this one does.
 pub(crate) const JUNIT_READER: u32 = 3;
 
 /// The first of [`READERS`] that reads a coverage report as this one does.
 pub(crate) const COVERAGE_READER: u32 = 1;
+
+/// The first of [`READERS`] that reads a cargo build that failed as this one does.
+pub(crate) const CARGO_READER: u32 = 4;
 
 /// Where a run left what its tools wrote.
 #[derive(Clone, Copy)]

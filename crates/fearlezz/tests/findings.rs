@@ -661,6 +661,216 @@ findings = "cargo"
     assert!(out.ok, "{}", out.stdout);
 }
 
+/// A workspace whose crate `old` breaks a lint cargo fails its build on, read by cargo itself, with
+/// the build script `script` of the crate `gen` new in the change.
+fn beside_an_old_lint(script: &str) -> Repo {
+    let config = r#"
+[check.lint]
+run = "cargo check --offline --quiet --keep-going --message-format=json"
+stage = "working"
+findings = "cargo"
+"#;
+    let named = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    };
+    let repo = Repo::new(
+        config,
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"old\", \"gen\"]\nresolver = \"2\"\n",
+            ),
+            (".gitignore", "target\n"),
+            ("old/Cargo.toml", &named("old")),
+            ("old/src/lib.rs", "#![deny(dead_code)]\nfn old() {}\n"),
+            ("gen/Cargo.toml", &named("gen")),
+            ("gen/src/lib.rs", ""),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("gen/build.rs", script);
+    repo
+}
+
+#[test]
+fn an_old_lint_never_hides_a_build_script_that_failed() {
+    let out =
+        beside_an_old_lint("fn main() {\n    panic!(\"no schema\");\n}\n").fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("the build script of gen v0.1.0 failed"),
+        "{}",
+        out.stdout
+    );
+    // Its words are cargo's own only where cargo says them itself.
+    let words = "fn main() {\n    let words = \"error: failed to run custom build command for `gen v0.1.0`\";\n    eprintln!(\"{words}\");\n    println!(\"{words}\");\n    println!(\"cargo:warning={words}\");\n}\n";
+    let out = beside_an_old_lint(words).fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// What cargo leaves when the old lint on `src/a.txt` fails its build: `messages` on stdout and
+/// `said` on stderr.
+fn cargo_says(messages: &[&str], said: &str) -> Repo {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"unwrap","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"src/a.txt","line_start":1,"line_end":1}],"children":[]}}"#;
+    let config = r#"
+[check.lint]
+run = """cat messages.txt; cat said.txt >&2; exit 101"""
+stage = "working"
+findings = "cargo"
+"#;
+    let repo = Repo::new(config, &[("src/a.txt", OLD)]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    let failed = r#"{"reason":"build-finished","success":false}"#;
+    let mut lines = messages.to_vec();
+    lines.extend([old, failed]);
+    repo.write("messages.txt", &format!("{}\n", lines.join("\n")));
+    repo.write("said.txt", said);
+    repo
+}
+
+const BUILT: &str = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/gen#0.1.0","target":{"kind":["custom-build"],"name":"build-script-build"}}"#;
+const RAN: &str = r#"{"reason":"build-script-executed","package_id":"path+file:///w/gen#0.1.0"}"#;
+const FINISHED: &str = r#"{"reason":"build-finished","success":true}"#;
+const BROKE: &str = "error: failed to run custom build command for `gen v0.1.0 (/w/gen)`\n";
+
+#[test]
+fn a_build_script_failed_only_when_cargo_itself_says_so() {
+    let named = |id: &str| BUILT.replace("path+file:///w/gen#0.1.0", id);
+    let mut wrong = Vec::new();
+    for (what, messages, said, fails) in [
+        (
+            "cargo said it",
+            vec![BUILT.to_owned()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "in colour",
+            vec![BUILT.to_owned()],
+            BROKE.replace("error", "\u{1b}[1m\u{1b}[91merror\u{1b}[0m"),
+            true,
+        ),
+        (
+            "a crate in a folder of another name",
+            vec![named("path+file:///w/other#gen@0.1.0")],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "as an older cargo names it",
+            vec![named("gen 0.1.0 (path+file:///w/gen)")],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "it ran for an earlier build",
+            vec![BUILT.into(), RAN.into(), FINISHED.into(), BUILT.into()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "it ran once of twice",
+            vec![BUILT.into(), BUILT.into(), RAN.into()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "only the old lint",
+            vec![BUILT.into(), RAN.into()],
+            String::new(),
+            false,
+        ),
+        // Cargo skipped it once the lint had failed, and says nothing of it.
+        ("never run", vec![BUILT.into()], String::new(), false),
+        (
+            "quoted and indented",
+            vec![BUILT.into()],
+            format!("  {BROKE}"),
+            false,
+        ),
+        (
+            "within a line",
+            vec![BUILT.into()],
+            format!("note: {BROKE}"),
+            false,
+        ),
+        (
+            "it ran",
+            vec![BUILT.into(), RAN.into()],
+            BROKE.to_owned(),
+            false,
+        ),
+        ("no such script", vec![], BROKE.to_owned(), false),
+        (
+            "another version",
+            vec![BUILT.into()],
+            BROKE.replace("0.1.0", "0.2.0"),
+            false,
+        ),
+        (
+            "another crate",
+            vec![named("path+file:///w/regen#0.1.0")],
+            BROKE.to_owned(),
+            false,
+        ),
+        (
+            "an earlier build, which ended well",
+            vec![BUILT.into(), FINISHED.into()],
+            BROKE.to_owned(),
+            false,
+        ),
+    ] {
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        let out = cargo_says(&messages, &said).fz(&["run", "lint"]);
+        let named = out.stdout.contains("the build script of gen v0.1.0 failed");
+        if out.ok == fails || named != fails {
+            wrong.push(format!("{what}: {}", out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An older Fearlezz passed a build script that failed beside an old lint, so only a pass of cargo's
+/// findings that ended badly runs once more.
+#[test]
+fn a_stored_pass_that_may_hide_a_failed_build_script_runs_once_more() {
+    let before = |result: &mut serde_json::Value| {
+        result["outcome"] = "passed".into();
+        result["readers"] = 3.into();
+        result.as_object_mut().unwrap().remove("why");
+    };
+    let repo = cargo_says(&[BUILT], BROKE);
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // One that passes again is kept from then on.
+    let repo = cargo_says(&[], "");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    // Nothing hides in one whose cargo ended well, in another tool's or in a test report.
+    let ended_well = printing("cargo", &format!("{FINISHED}\n"));
+    let junit = "echo '<testsuite><testcase name=\"a\"/></testsuite>' > \"$FEARLEZZ_OUT/junit.xml\"\nexit 1";
+    let tested = reporting(junit, "\"jsonl\"\ntests = \"junit\"");
+    for repo in [ended_well, reporting("exit 1", "\"jsonl\""), tested] {
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, before);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    }
+}
+
 #[test]
 fn a_finding_does_not_excuse_stale_generated_files() {
     for exit in ["exit 0", "exit 1"] {
