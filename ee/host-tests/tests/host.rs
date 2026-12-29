@@ -945,6 +945,10 @@ fn main() {
             starts::a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown,
         ),
         (
+            "a_started_workflow_does_not_settle_the_others_of_its_commit",
+            starts::a_started_workflow_does_not_settle_the_others_of_its_commit,
+        ),
+        (
             "a_read_without_the_app_does_not_say_that_nothing_is_held",
             starts::a_read_without_the_app_does_not_say_that_nothing_is_held,
         ),

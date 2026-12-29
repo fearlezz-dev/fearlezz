@@ -301,6 +301,22 @@ pub(crate) fn a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown
         asked,
         "a page asked GitHub for them"
     );
+    // Where the app is gone nobody reads it again, so nothing says so for good. Another test's
+    // installation webhook may list it again meanwhile.
+    eventually(|| {
+        world()
+            .worker
+            .sql(&format!("DELETE FROM repositories WHERE repo = '{repo}'"));
+        if unread(&writer, repo) {
+            return Err("it is said to be unknown without the app".to_owned());
+        }
+        Ok(())
+    });
+    world().worker.sql(&format!(
+        "INSERT OR IGNORE INTO repositories (repo, installation, default_branch, seen) \
+         VALUES ('{repo}', 44, 'main', unixepoch())"
+    ));
+    assert!(unread(&writer, repo), "the app is back, and no read is");
     drop(sweep);
 
     // Asked again and failed again, it is known no better.
@@ -353,6 +369,10 @@ pub(crate) fn a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown() {
         &Value::Null,
     ));
     assert!(hinted() > before, "that webhook was not counted");
+    world().worker.sql(&format!(
+        "UPDATE start_reads SET due = 0 WHERE repo = '{repo}'"
+    ));
+    read_failed(repo);
     assert!(!unread(&writer, repo), "a run that runs is not held");
 
     hold(repo, 825, 8250);
@@ -370,29 +390,129 @@ pub(crate) fn a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown() {
     assert!(!unread(&writer, repo), "GitHub answered");
 }
 
+/// A workflow of a commit runs, which says nothing of another one held at it: the pull request goes
+/// from the page at once, quietly, and only when the read after it fails is that said to be unknown.
+pub(crate) fn a_started_workflow_does_not_settle_the_others_of_its_commit() {
+    let repo = "owner/siblings";
+    Job::push(repo, "main").open(&["tests"]);
+    let (writer, reader) = (sees("writer-code", repo), sees("reader-code", repo));
+    let sql = |set: &str| {
+        world().worker.sql(&format!(
+            "UPDATE start_reads SET {set} WHERE repo = '{repo}'"
+        ));
+    };
+    let fail = || {
+        world().github.fail(
+            &format!("/repos/{repo}/actions/runs"),
+            github::Failure::Down,
+        )
+    };
+    let runs = |number: u64, run: u64, head: &str| {
+        send_run(&fork_run(
+            repo,
+            number,
+            run,
+            head,
+            "in_progress",
+            &Value::Null,
+        ));
+    };
+    let head = hold(repo, 881, 8810);
+    let mut other = fork_run(
+        repo,
+        881,
+        8811,
+        &head,
+        "completed",
+        &json!("action_required"),
+    );
+    other["workflow_run"]["path"] = json!(".github/workflows/lint.yml");
+    send_run(&other);
+    swept(|| shows(&writer, repo, 881));
+    assert!(!unread(&writer, repo), "both were read");
+
+    let failing = fail();
+    let sweep = Sweep::hold();
+    runs(881, 8810, &head);
+    assert_eq!(starts(&writer, repo), Vec::<u64>::new(), "one of it runs");
+    assert!(!unread(&writer, repo), "it was started, and is read soon");
+    drop(sweep);
+    read_failed(repo);
+    assert!(unread(&writer, repo), "the other one may still be held");
+    assert!(!unread(&reader, repo), "a reader may start none");
+    assert_eq!(starts(&writer, repo), Vec::<u64>::new());
+    drop(failing);
+    sql("due = 0");
+    swept(|| shows(&writer, repo, 881));
+    assert!(!unread(&writer, repo), "GitHub answered");
+
+    // What was read of it is too old already when one of it runs: it stays unknown.
+    let sweep = Sweep::hold();
+    sql("read = unixepoch() - 7300");
+    assert!(unread(&writer, repo), "it was read too long ago");
+    runs(881, 8811, &head);
+    assert!(unread(&writer, repo), "no read was kept since");
+    drop(sweep);
+
+    // The read after a start answers, and nothing is held any more: never a word of it.
+    let nothing = || {
+        let rows = world().worker.query(&format!(
+            "SELECT due - unixepoch() AS until FROM start_reads WHERE repo = '{repo}'"
+        ));
+        match rows[0]["until"].as_i64() {
+            Some(80_000..) => Ok(()),
+            until => Err(format!("not read as holding none: {until:?}")),
+        }
+    };
+    swept(nothing);
+    assert!(!unread(&writer, repo), "nothing is held");
+    let head = hold(repo, 882, 8820);
+    swept(|| shows(&writer, repo, 882));
+    let sweep = Sweep::hold();
+    runs(882, 8820, &head);
+    assert!(!unread(&writer, repo), "it was started");
+    drop(sweep);
+    swept(nothing);
+    assert!(!unread(&writer, repo), "nothing is held");
+
+    // One that closes takes all that is held at it along, so a failed read leaves nothing open.
+    let head = hold(repo, 883, 8830);
+    swept(|| shows(&writer, repo, 883));
+    let failing = fail();
+    webhook("pull_request", &fork_pull("closed", repo, 883, &head));
+    read_failed(repo);
+    assert!(!unread(&writer, repo), "it closed");
+    drop(failing);
+}
+
 /// Where the app has no token, GitHub was not asked what it holds, so that settles nothing.
 pub(crate) fn a_read_without_the_app_does_not_say_that_nothing_is_held() {
     let worker = &world().worker;
-    let row = eventually(|| {
+    let rows = eventually(|| {
         let sweep = Sweep::hold();
         make_ten();
-        // Named by a webhook and never tried, so it is among the first five.
+        // Named by a webhook and never tried, so they are among the first five: one said to hold
+        // a run, and one of which a run that was held was started.
         worker.sql(
-            "INSERT INTO start_reads (repo, due, hinted, held) VALUES ('aaa/made-1', 0, 1, 1)",
+            "INSERT INTO start_reads (repo, due, hinted, held, recheck) \
+             VALUES ('aaa/made-1', 0, 1, 1, 0), ('aaa/made-2', 0, 1, 0, 1)",
         );
         sweep.run();
         let rows = worker.query(
             "SELECT due > unixepoch() + 80000 AS later, read, held FROM start_reads \
-             WHERE repo = 'aaa/made-1' AND due > 0",
+             WHERE repo IN ('aaa/made-1', 'aaa/made-2') AND due > 0",
         );
         drop_ten();
-        rows.first()
-            .cloned()
-            .ok_or_else(|| "it was not read yet".to_owned())
+        match rows.len() {
+            2 => Ok(rows),
+            read => Err(format!("{read} of the two were read yet")),
+        }
     });
-    assert_eq!(row["later"].as_f64(), Some(1.0), "a day on: {row}");
-    assert!(row["read"].is_null(), "it counts as read: {row}");
-    assert_eq!(row["held"].as_f64(), Some(1.0), "it settled it: {row}");
+    for row in rows {
+        assert_eq!(row["later"].as_f64(), Some(1.0), "a day on: {row}");
+        assert!(row["read"].is_null(), "it counts as read: {row}");
+        assert_eq!(row["held"].as_f64(), Some(1.0), "it settled it: {row}");
+    }
 }
 
 /// More repositories nobody read yet than the schedule reads at once must not keep it from what

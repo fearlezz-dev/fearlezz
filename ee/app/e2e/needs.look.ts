@@ -154,6 +154,30 @@ test("a workflow to start keeps the focus while others may wait that the host co
   await expect(page.locator("[data-ask]")).toHaveCount(7);
 });
 
+for (const from of ["link", "button"]) {
+  test(`the focus stays in the line when all it shows are too old to show, from a ${from}`, async ({ page }) => {
+    const world = NEEDS_STATES["starts-many"]!;
+    const home = world.home as Home;
+    await show(page, "/", world);
+    const line = page.locator("[data-starts]");
+    await (from === "link" ? line.locator("[data-start]").nth(1) : line.getByRole("button")).focus();
+    await serve(page, { home: { ...home, starts: [], starts_unread: [REPOSITORY] } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(0);
+    await expect(line.getByRole("status")).toBeFocused();
+    // Somebody elsewhere on the page stays there.
+    await serve(page, world);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(5);
+    const elsewhere = page.locator("[data-ask] [data-pull]").first();
+    await elsewhere.focus();
+    await serve(page, { home: { ...home, starts: [], starts_unread: [REPOSITORY] } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(0);
+    await expect(elsewhere).toBeFocused();
+  });
+}
+
 test("many workflows to start stay one line, the rest a step away", async ({ page }) => {
   await show(page, "/", NEEDS_STATES["starts-many"]!);
   await expect(page.locator("[data-start]:visible")).toHaveCount(5);
