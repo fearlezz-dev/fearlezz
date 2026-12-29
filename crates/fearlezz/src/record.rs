@@ -11,7 +11,7 @@
 //! longer than `wait` without a window to record. The decisions run against a [`Screen`], so tests script the windows.
 
 use std::collections::BTreeSet;
-use std::io::Write;
+use std::io::{Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
@@ -880,8 +880,8 @@ impl<'a, S: Screen> Recorder<'a, S> {
     }
 
     /// Runs alongside the check's command (`child`, leader of its own process group): waits
-    /// for a new window, records it into `out`, lists the files in `out/proof.jsonl`, and
-    /// waits for the command to end. Every step is told in `log`.
+    /// for a new window, records it into `out`, waits for the command to end, and lists the
+    /// files in `out/proof.jsonl`. Every step is told in `log`.
     pub(crate) fn during(
         &mut self,
         child: &mut Child,
@@ -1010,9 +1010,14 @@ impl<'a, S: Screen> Recorder<'a, S> {
                 error,
             });
         }
-        append_proofs(out, &proofs, started)?;
-        let ended = self.finish(child, root, window.id, deadline, log)?;
-        Ok(Recorded { ended, recorded })
+        let ended = self
+            .finish(child, root, window.id, deadline, log)
+            .or_else(|e| stop(child).and(Err(e)));
+        // Only once the command ended, so its own lines all come first. A wait that failed
+        // still lists what was recorded, and is the error to tell.
+        let listed = append_proofs(out, &proofs, started);
+        let ended = ended?;
+        listed.map(|()| Recorded { ended, recorded })
     }
 
     /// Gives a window that just appeared [`SETTLE`] to draw its first frame. Off screen, it
@@ -1305,7 +1310,21 @@ fn append_proofs(
     if proofs.is_empty() {
         return Ok(());
     }
+    let mut list = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(out.join("proof.jsonl"))?;
     let mut lines = Vec::new();
+    // The command's last line may lack its newline, and what follows would break it.
+    if list.seek(SeekFrom::End(0))? > 0 {
+        let mut last = [0];
+        list.seek(SeekFrom::End(-1))?;
+        list.read_exact(&mut last)?;
+        if last != *b"\n" {
+            lines.push(b'\n');
+        }
+    }
     for (kind, path, id) in proofs {
         let line = serde_json::json!({ "kind": kind, "file": path, "id": id });
         writeln!(lines, "{line}")?;
@@ -1314,13 +1333,9 @@ fn append_proofs(
         let line = serde_json::json!({ "kind": "start", "film": film, "wall": wall });
         writeln!(lines, "{line}")?;
     }
-    // One write: the command may still run and list marks of its own, which would land inside
-    // a line written in pieces.
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(out.join("proof.jsonl"))?
-        .write_all(&lines)?;
+    // One write: a process the command left running may still list marks, which would land
+    // inside a line written in pieces.
+    list.write_all(&lines)?;
     Ok(())
 }
 
@@ -1797,7 +1812,7 @@ mod tests {
         let until = desk.budget.map(|b| Instant::now() + b);
         let mut recorder = Recorder::new(screen, &spec, desk.place, until)?;
         let mut cmd = std::process::Command::new("sh");
-        cmd.arg("-c").arg(command);
+        cmd.arg("-c").arg(command).env("FEARLEZZ_OUT", out.path());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn()?;
@@ -1812,8 +1827,10 @@ mod tests {
         }
         let films = std::mem::take(&mut recorder.films);
         let events = recorder.screen.events;
+        let proofs = std::fs::read_to_string(out.path().join("proof.jsonl")).unwrap_or_default();
         Ok(Run {
-            recorded: recorded.with_context(|| format!("screen events {events:?}"))?,
+            recorded: recorded
+                .with_context(|| format!("screen events {events:?}, listed\n{proofs}"))?,
             log: String::from_utf8(log)?,
             out,
             took,
@@ -2207,10 +2224,10 @@ mod tests {
         assert_eq!(run.events, ["park 7", "film 7", "put back"], "{}", run.log);
     }
 
-    /// A still is listed while the command runs, and a film too once its window closed, so
-    /// the command may list its marks at that very moment.
+    /// A process the command left running may list marks at the very moment the recording is
+    /// listed.
     #[test]
-    fn a_recording_is_listed_in_whole_lines_beside_a_command_that_lists_its_marks() {
+    fn a_recording_is_listed_in_whole_lines_beside_a_process_that_lists_marks() {
         const ROUNDS: usize = 200;
         let out = tempfile::tempdir().unwrap();
         let path = out.path().join("proof.jsonl");
@@ -2251,6 +2268,54 @@ mod tests {
         );
         let of = |kind: &str| proofs.iter().filter(|p| p["kind"] == kind).count();
         assert_eq!(["still", "film", "start"].map(of), [ROUNDS; 3]);
+    }
+
+    /// Records a still and a film of a window that closes while the command goes on, which
+    /// then ends with `last`: what the lines of `proof.jsonl` say, and those nobody can read.
+    fn listed_beside(last: &str) -> (Vec<String>, Vec<String>) {
+        let run = record(
+            "still = \"home\"\nfilm = \"home\"",
+            vec![shown(7, CHILD, 0.2, 1.2)],
+            &format!(
+                "out=\"$FEARLEZZ_OUT/proof.jsonl\"
+                 echo '{{\"kind\":\"mark\",\"film\":\"home.mp4\",\"name\":\"first\",\"at\":0}}' >> \"$out\"
+                 sleep 2
+                 {last} >> \"$out\""
+            ),
+        );
+        assert!(run.recorded.passed(), "{:?}\n{}", run.recorded, run.log);
+        assert!(!run.left_running);
+        let (proofs, broken) = crate::run::read_proofs(&run.out.path().join("proof.jsonl"));
+        let said = proofs
+            .iter()
+            .map(|p| p["name"].as_str().or(p["kind"].as_str()).unwrap().into())
+            .collect();
+        (said, broken)
+    }
+
+    #[test]
+    fn a_recording_is_listed_after_the_last_mark_of_its_command() {
+        let (said, broken) =
+            listed_beside(r#"echo '{"kind":"mark","film":"home.mp4","name":"last","at":0.5}'"#);
+        assert_eq!(said, ["first", "last", "still", "film", "start"]);
+        assert_eq!(broken, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_last_mark_without_its_newline_and_the_recording_are_both_listed() {
+        let (said, broken) = listed_beside(
+            r#"printf '%s' '{"kind":"mark","film":"home.mp4","name":"last","at":0.5}'"#,
+        );
+        assert_eq!(said, ["first", "last", "still", "film", "start"]);
+        assert_eq!(broken, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_broken_last_line_is_told_and_the_recording_still_listed() {
+        let (said, broken) = listed_beside(r#"printf '%s' '{"kind":"mark"'"#);
+        assert_eq!(said, ["first", "still", "film", "start"]);
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        assert!(broken[0].starts_with("proof.jsonl line 2: "), "{broken:?}");
     }
 
     #[test]
@@ -2352,6 +2417,7 @@ mod tests {
         assert!(run.recorded.passed());
         assert!(!run.left_running);
         assert!(run.out.path().join("home.mp4").exists());
+        assert!(run.proofs().contains("home.mp4"), "listed once stopped");
     }
 
     #[test]
@@ -2374,6 +2440,7 @@ mod tests {
         assert!(!run.left_running);
         assert!(run.took < Duration::from_secs(5), "{:?}", run.took);
         assert!(run.out.path().join("home.mp4").exists(), "the film is kept");
+        assert!(run.proofs().contains("home.mp4"), "and listed");
     }
 
     #[test]
@@ -2392,6 +2459,7 @@ mod tests {
         assert!(!run.left_running);
         assert!(run.took < Duration::from_secs(10), "{:?}", run.took);
         assert!(run.out.path().join("home.mp4").exists(), "the film is kept");
+        assert!(run.proofs().contains("home.mp4"), "and listed");
         assert!(run.log.contains("after its windows closed"), "{}", run.log);
     }
 
@@ -2453,7 +2521,8 @@ mod tests {
         let err = failing(
             "film = \"app\"",
             vec![shown(7, CHILD, 0.1, 1.2)],
-            "sleep 30",
+            "trap 'echo \"{\\\"kind\\\":\\\"last\\\"}\" >> \"$FEARLEZZ_OUT/proof.jsonl\"; exit 1' TERM
+             sleep 30 & wait",
             (1.5, 100),
         )
         .err()
@@ -2461,6 +2530,15 @@ mod tests {
         assert!(
             format!("{err:#}").contains("the listing timed out"),
             "{err:#}"
+        );
+        let said = format!("{err:#}");
+        let last = said
+            .find("last")
+            .expect("what the command said as it was stopped");
+        let film = said.find("app.mp4").expect("the film is listed");
+        assert!(
+            last < film,
+            "the film is listed once the command was stopped: {said}"
         );
     }
 
