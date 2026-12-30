@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.12](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.11...v0.18.12) (2026-12-30)
+
+
+### Bug Fixes
+
+* an admin accepts a weaker proof only as it was shown, of the newest CI run ([#273](https://github.com/fearlezz-dev/fearlezz/issues/273)) ([8b4feca](https://github.com/fearlezz-dev/fearlezz/commit/8b4fecac359c169a5278efca72ad43b0ed80faed))
+
 ## [0.18.11](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.10...v0.18.11) (2026-12-29)
 
 
