@@ -13,6 +13,9 @@
 //! on them any more. What each asks of the person, by their role, is `Home::asks`
 //! (`repository::Row::asks`): the overview. Where GitHub does not say what a person may read or
 //! do, what waits is not known, and `Home::unsure` counts it, so it never looks like nothing.
+//! `Home::starts` is beside the asks: pull requests whose workflows wait for someone who may write
+//! to start them on GitHub, as the schedule last read them (`starts.rs`), and
+//! `Home::starts_unread` names where such may wait that it could not read since.
 //! `Home::finding` says that repositories are still to be asked about for the person, never how
 //! many: those are everyone's, also ones they may not read.
 //!
@@ -32,7 +35,7 @@ use worker::{Env, Headers, Request, Response};
 
 use crate::access::{self, Asking, Person, Viewer};
 use crate::repository::{self, Owned, Works};
-use crate::{Answer, Config, Refusal, pages, session};
+use crate::{Answer, Config, Refusal, pages, session, starts};
 
 /// How many repositories the home page considers, newest activity first.
 const REPOSITORIES: u32 = 200;
@@ -238,6 +241,8 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
     let mut home = Home {
         login: person.login.clone(),
         asks: Vec::new(),
+        starts: Vec::new(),
+        starts_unread: Vec::new(),
         unsure: unsure as u32,
         finding,
         waits: Vec::new(),
@@ -245,11 +250,18 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         repositories: Vec::new(),
     };
     let mains = repository::mains(&db, &repos).await?;
+    let starts::Known {
+        starts: mut held,
+        unread,
+    } = starts::of(&db, &repos).await?;
     // Every repository at once: its open works, and the person's role where something waits.
     let read = join_all(repos.iter().map(async |repo| {
         let open = repository::owned(&db, repo, Works::Open).await?;
         // None when GitHub did not say, so what waits here is not known.
-        let role = if open.iter().any(|h| !h.asks.is_empty()) {
+        let waits = open.iter().any(|h| !h.asks.is_empty())
+            || held.contains_key(repo)
+            || unread.contains(repo);
+        let role = if waits {
             access::role(env, config, person, repo).await.ok()
         } else {
             Some(Role::Less)
@@ -261,6 +273,9 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         let (repo, open, role) = read?;
         home.unsure += u32::from(role.is_none());
         let role = role.unwrap_or(Role::Less);
+        if role >= Role::Write {
+            home.starts.extend(held.remove(repo).unwrap_or_default());
+        }
         let main = mains.get(repo.as_str());
         let mut watched = Watched {
             repository: open
@@ -271,6 +286,9 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
             failing: 0,
             active: open.first().map_or(0.0, |h| h.listed.active),
         };
+        if role >= Role::Write && unread.contains(repo) {
+            home.starts_unread.push(watched.repository.clone());
+        }
         for Owned {
             listed,
             author,
@@ -314,6 +332,7 @@ async fn home(env: &Env, config: &Config, person: &Person) -> Result<Home, Refus
         }
     }
     home.asks.sort_by(|a, b| a.since.total_cmp(&b.since));
+    home.starts.sort_by(|a, b| a.since.total_cmp(&b.since));
     let newest = |a: &Listed, b: &Listed| b.active.total_cmp(&a.active);
     home.waits.sort_by(newest);
     home.mine.sort_by(newest);

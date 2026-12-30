@@ -18,6 +18,7 @@ use crate::look::Look;
 use crate::notes::Note;
 use crate::review::{Accept, AskKind, Job, Review, Since, State as ReviewState, Verdict};
 use crate::said::Said;
+use crate::starts::Start;
 use crate::{Check, Item, Proof, Pull};
 
 /// The content keys of a look's pictures (`review::key`), by picture name.
@@ -679,6 +680,15 @@ pub struct Home {
     /// What waits for this person to act, the longest waiting first.
     #[serde(default)]
     pub asks: Vec<Waiting>,
+    /// Pull requests whose workflows wait for someone to start them on GitHub, where this person
+    /// may, the longest waiting first. They are no asks: nothing counts them or notifies of them.
+    #[serde(default)]
+    pub starts: Vec<Start>,
+    /// Repositories where workflows this person may start may wait too, which the host could not
+    /// read since: a webhook said so, the read after one was started failed, or what it read is too
+    /// old to show. In the order of their repositories, and no asks either.
+    #[serde(default)]
+    pub starts_unread: Vec<String>,
     /// How many repositories GitHub did not answer about, so what waits there is not known.
     #[serde(default)]
     pub unsure: u32,

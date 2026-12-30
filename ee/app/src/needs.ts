@@ -1,7 +1,7 @@
 // What the overview knows, apart from the DOM: what waits for the person in one column per kind,
 // the order the keys walk it in, what each says on its card and where it leads.
 
-import type { AskKind, Home, Waiting } from "./proof";
+import type { AskKind, Home, Start, Waiting } from "./proof";
 
 /** A kind of ask: its column's name, and what a person does with one, which its card says. */
 type Kind = { name: string; does: string };
@@ -126,6 +126,31 @@ export function quietLine(mine: Home["mine"]): string {
   ];
   return said.filter(Boolean).join(" ") || "Nothing of yours is being proven.";
 }
+
+/** What the pages say with no ask left: that nothing needs the person only when no workflow waits
+ * for them to start it on GitHub either, and none may that the host could not read. */
+export function quietHead({ starts, starts_unread }: Pick<Home, "starts" | "starts_unread">): string {
+  if (starts.length) return "Only workflows to start";
+  return starts_unread.length ? "Workflows may wait to start" : "Nothing needs you";
+}
+
+/** Where workflows may wait that the host could not read, beside those it knows. None when it knows
+ * all of them. */
+export function startsUnreadLine({ starts, starts_unread: unread }: Pick<Home, "starts" | "starts_unread">): string | undefined {
+  if (!unread.length) return undefined;
+  const where = unread.length === 1 ? unread[0]! : `${unread.length} repositories`;
+  return `${starts.length ? "More" : "Some"} may wait in ${where}. Fearlezz keeps checking.`;
+}
+
+/** How many pull requests with workflows to start the overview's line names before the rest. */
+const NAMED = 5;
+
+/** The ones the line names, `all` of them once a person opened it, and how many `more` there are
+ * than it names before that. */
+export const startsShown = (starts: readonly Start[], all: boolean): { shown: readonly Start[]; more: number } => ({
+  shown: all ? starts : starts.slice(0, NAMED),
+  more: Math.max(0, starts.length - NAMED),
+});
 
 /** The page's title, with how many asks wait, so a tab in the background says it too. */
 export const tabTitle = (n: number): string => (n ? `(${n}) Needs you · Fearlezz` : "Needs you · Fearlezz");

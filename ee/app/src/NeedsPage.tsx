@@ -3,18 +3,21 @@
 // to a column, j k h l move, Enter opens, G opens the pull request). What CI or an agent has to
 // do first is no card: with nothing to do the page says so, and what goes on by itself.
 //
+// Pull requests whose workflows wait to be started on GitHub are one quiet line below, no card and
+// in no count (`Starts`). It also says where some may wait that the host could not read.
+//
 // The host says what waits; the page reads it again while it is shown and when a person comes back
 // to it (`keepReading`).
 
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Match, Show, Switch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Sketch } from "./draw/Sketch";
 import { box } from "./draw/pencil";
-import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietLine, tabTitle, titleOf } from "./needs";
+import { type Column, asksLine, columns, from, keyOf, leadsTo, measureLine, gapLine, moveOf, moved, proving, pullOf, quietHead, quietLine, startsShown, startsUnreadLine, tabTitle, titleOf } from "./needs";
 import { LinkButton } from "./parts/Button";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
-import type { AskKind, Home, Waiting } from "./proof";
+import type { AskKind, Home, Start, Waiting } from "./proof";
 import { type Said, keepReading } from "./reading";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -45,19 +48,41 @@ export function NeedsPage(props: { first: Said }) {
   };
   return (
     <Frame page="overview" live={said().kind === "home"} asks={asks()} keys={keys()}>
-      <Show when={home()} fallback={<Unread why={why()} />}>
+      <Show
+        when={home()}
+        fallback={
+          <div class="ny-alone">
+            <Unread why={why()} />
+          </div>
+        }
+      >
         {(known) => (
-          <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
-            <Match when={!asks() && known().unsure > 0}>
-              <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} />
-            </Match>
-            <Match when={!asks() && known().finding}>
-              <Finding />
-            </Match>
-            <Match when={!asks()}>
-              <Empty home={known()} />
-            </Match>
-          </Switch>
+          <div class={asks() ? "ny-overview" : "ny-alone"}>
+            <Switch fallback={<Overview cols={cols()} home={known()} now={now()} />}>
+              <Match when={!asks() && known().unsure > 0}>
+                <Unread why={`${gapLine(known())} If this stays, sign out and in again.`} />
+              </Match>
+              <Match when={!asks() && known().finding}>
+                <Finding />
+              </Match>
+              <Match when={!asks()}>
+                <Empty home={known()} />
+              </Match>
+            </Switch>
+            {/* One line whatever stands above it, so the last ask leaving or a first one coming
+                keeps the focus in it, and the rest of it open. */}
+            <Starts home={known()} />
+            <Show when={asks()}>
+              <TitleFooter
+                cells={[
+                  { label: "signed in", value: known().login },
+                  { label: "CI proves, of yours", value: String(proving(known().mine)) },
+                  { label: "repositories", value: String(known().repositories.length) },
+                  { label: "asks", value: String(asks()) },
+                ]}
+              />
+            </Show>
+          </div>
         )}
       </Show>
     </Frame>
@@ -113,7 +138,7 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
   const columnOf = (kind: AskKind) => createMemo<Column>((had) => props.cols.find((c) => c.kind === kind) ?? had!);
   const askOf = (key: string) => createMemo<Waiting>((had) => asks().find((a) => keyOf(a) === key) ?? had!);
   return (
-    <div class="ny-overview">
+    <>
       <header class="ny-head">
         <div class="ny-title">
           <h1 data-headline>Needs you</h1>
@@ -148,15 +173,7 @@ function Overview(props: { cols: Column[]; home: Home; now: number }) {
           }}
         </For>
       </div>
-      <TitleFooter
-        cells={[
-          { label: "signed in", value: props.home.login },
-          { label: "CI proves, of yours", value: String(proving(props.home.mine)) },
-          { label: "repositories", value: String(props.home.repositories.length) },
-          { label: "asks", value: String(asks().length) },
-        ]}
-      />
-    </div>
+    </>
   );
 }
 
@@ -186,6 +203,88 @@ function AskCard(props: { ask: Waiting; now: number; current: boolean }) {
   );
 }
 
+/** The pull requests whose workflows GitHub holds until someone starts them: one quiet line, apart
+ * from the asks and their count, each link leading to where GitHub starts them. */
+function Starts(props: { home: Home }) {
+  const [all, setAll] = createSignal(false);
+  const starts = () => props.home.starts;
+  const said = createMemo(() => startsShown(starts(), all()));
+  const unread = () => startsUnreadLine(props.home);
+  let line: HTMLElement | undefined;
+  // When all it shows went too old to show, the focus in it goes to what it says instead, and back
+  // to the links once they are read again. Asked before either leaves, moved after.
+  createComputed(
+    on(
+      () => [starts().length > 0, !!unread()],
+      () => {
+        if (!line?.contains(document.activeElement)) return;
+        queueMicrotask(() => {
+          if (document.activeElement !== document.body) return;
+          line?.querySelector<HTMLElement>("[data-start], [data-starts-unread]")?.focus();
+        });
+      },
+      { defer: true },
+    ),
+  );
+  return (
+    <Show when={starts().length > 0 || unread()}>
+      <section ref={line} class="ny-starts" aria-labelledby="ny-starts" data-starts>
+        <h2 id="ny-starts">Workflows to start on GitHub</h2>
+        <ul role="list">
+          {/* One list, named by address, so a link stays the same one, and keeps the focus, whatever
+              else comes or goes. */}
+          <For each={said().shown.map((s) => s.url)}>
+            {(url) => {
+              const start = createMemo<Start>((had) => starts().find((s) => s.url === url) ?? had!);
+              const name = () => `${start().repository} #${start().pull}`;
+              return (
+                <li>
+                  <a href={url} target="_blank" rel="noopener noreferrer" data-start>
+                    {/* The title a mouse shows, kept from the link itself, which would say it twice. */}
+                    <span title={start().title} aria-hidden="true">
+                      {name()}
+                    </span>
+                    <span class="visually-hidden">
+                      {name()}: {start().title}
+                    </span>
+                  </a>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+        <Show when={said().more > 0}>
+          <Rest more={said().more} all={all()} toggle={() => setAll(!all())} />
+        </Show>
+        <Show when={unread()}>
+          <p role="status" tabindex="-1" data-starts-unread>
+            {unread()}
+          </p>
+        </Show>
+      </section>
+    </Show>
+  );
+}
+
+/** Opens and closes the rest of the workflows to start. When a read leaves no rest while this has the
+ * focus, the last link before it takes the focus, which would else start over at the page's top. */
+function Rest(props: { more: number; all: boolean; toggle: () => void }) {
+  let button!: HTMLButtonElement;
+  onCleanup(() => {
+    if (document.activeElement !== button) return;
+    const line = button.closest("[data-starts]");
+    // Once the page shows what was read; a line that left with it has no link to take it.
+    queueMicrotask(() => {
+      if (line?.isConnected) [...line.querySelectorAll<HTMLAnchorElement>("[data-start]")].at(-1)?.focus();
+    });
+  });
+  return (
+    <button ref={button} type="button" aria-expanded={props.all} onClick={() => props.toggle()}>
+      {props.all ? "Show fewer" : `${props.more} more`}
+    </button>
+  );
+}
+
 /** Nothing for the person to do, and what goes on by itself. */
 function Empty(props: { home: Home }) {
   onKeys((e) => {
@@ -194,15 +293,13 @@ function Empty(props: { home: Home }) {
     return true;
   });
   return (
-    <div class="ny-alone" data-empty>
-      <div class="bp-hatched ny-empty-cut">
-        <div class="ny-empty">
-          <h1 data-headline>Nothing needs you</h1>
-          <p>{quietLine(props.home.mine)}</p>
-          <LinkButton kind="outline" keyHint="R" href="/repositories">
-            Your repositories
-          </LinkButton>
-        </div>
+    <div class="bp-hatched ny-empty-cut" data-empty>
+      <div class="ny-empty">
+        <h1 data-headline>{quietHead(props.home)}</h1>
+        <p>{quietLine(props.home.mine)}</p>
+        <LinkButton kind="outline" keyHint="R" href="/repositories">
+          Your repositories
+        </LinkButton>
       </div>
     </div>
   );
@@ -211,11 +308,9 @@ function Empty(props: { home: Home }) {
 /** The host has not found every repository of the person yet, and none it has asks for them. */
 function Finding() {
   return (
-    <div class="ny-alone" data-finding>
-      <div class="ny-empty" role="status">
-        <h1 data-headline>Finding your repositories</h1>
-        <p>What waits for you shows here as they are found.</p>
-      </div>
+    <div class="ny-empty" role="status" data-finding>
+      <h1 data-headline>Finding your repositories</h1>
+      <p>What waits for you shows here as they are found.</p>
     </div>
   );
 }
@@ -223,11 +318,9 @@ function Finding() {
 /** The host could not say what waits, which is not the same as nothing waiting. */
 function Unread(props: { why: string }) {
   return (
-    <div class="ny-alone" data-unread>
-      <div class="ny-empty" role="alert">
-        <h1 data-headline>Not known right now</h1>
-        <p>{props.why} This page keeps asking.</p>
-      </div>
+    <div class="ny-empty" role="alert" data-unread>
+      <h1 data-headline>Not known right now</h1>
+      <p>{props.why} This page keeps asking.</p>
     </div>
   );
 }

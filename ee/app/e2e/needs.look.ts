@@ -3,6 +3,7 @@
 // Stills are `needs/<state>/<theme>`; the project is the viewport.
 
 import { type Page, expect, test } from "@playwright/test";
+import type { Home } from "../src/proof";
 import { cutOff } from "./fit";
 import { serve, settled, show } from "./host";
 import { NEEDS_STATES, REPOSITORY } from "./states";
@@ -85,6 +86,210 @@ test("a read that changes nothing keeps the focus where it was", async ({ page }
   await read;
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await expect(link).toBeFocused();
+});
+
+test("workflows to start are one quiet line of links to GitHub, in no count", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES.starts!);
+  const line = page.getByRole("region", { name: "Workflows to start on GitHub" });
+  const link = line.getByRole("link", { name: `${REPOSITORY} #300: docs: fix typo 1`, exact: true });
+  // The title is in its name, so nothing says it a second time.
+  await expect(link).toHaveAccessibleDescription("");
+  await expect(link).toHaveAttribute("href", `https://github.com/${REPOSITORY}/pull/300`);
+  await expect(page).toHaveTitle("(7) Needs you · Fearlezz");
+  await expect(page.locator("[data-ask]")).toHaveCount(7);
+  // A read that changes nothing keeps the focus in it.
+  await link.focus();
+  const read = page.waitForResponse("**/api/v2/home");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await read;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(link).toBeFocused();
+});
+
+test("with only workflows to start, no page says that nothing needs the person", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES["starts-only"]!);
+  await expect(page.getByRole("heading", { name: "Only workflows to start" })).toBeVisible();
+  await expect(page.getByText("Nothing needs you")).toHaveCount(0);
+  await expect(page).toHaveTitle("Needs you · Fearlezz");
+  await show(page, "/repositories", NEEDS_STATES["starts-only"]!);
+  await expect(page.locator("[data-inbox]")).toHaveText("Only workflows to start");
+});
+
+test("workflows the host could not read are said to be unknown, in no count, until they are read", async ({ page }) => {
+  const world = NEEDS_STATES["starts-unread"]!;
+  const home = world.home as Home;
+  await show(page, "/", world);
+  const line = page.getByRole("region", { name: "Workflows to start on GitHub" });
+  await expect(page.getByRole("heading", { name: "Workflows may wait to start" })).toBeVisible();
+  await expect(line.getByRole("status")).toHaveText(`Some may wait in ${REPOSITORY}. Fearlezz keeps checking.`);
+  await expect(line.getByRole("link")).toHaveCount(0);
+  await expect(page.getByText("Nothing needs you")).toHaveCount(0);
+  // Signing in again reads nothing sooner.
+  await expect(page.getByText(/sign (in|out)/i)).toHaveCount(0);
+  await expect(page).toHaveTitle("Needs you · Fearlezz");
+  // A read that GitHub answered: nothing held, and the page says so.
+  await serve(page, { home: { ...home, starts_unread: [] } });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+
+  await show(page, "/repositories", world);
+  await expect(page.locator("[data-inbox]")).toHaveText("Workflows may wait to start");
+  // They are no asks, so how many of those there are is still known.
+  await expect(page.locator(".bp-footer")).toContainText("asks0");
+});
+
+test("a workflow to start keeps the focus while others may wait that the host could not read", async ({ page }) => {
+  const world = NEEDS_STATES.starts!;
+  const home = world.home as Home;
+  await show(page, "/", world);
+  const link = page.locator("[data-start]").first();
+  await link.focus();
+  for (const starts_unread of [[REPOSITORY], []]) {
+    await serve(page, { home: { ...home, starts_unread } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("[data-starts-unread]")).toHaveCount(starts_unread.length);
+    await expect(link).toBeFocused();
+  }
+  await expect(page.locator("[data-ask]")).toHaveCount(7);
+});
+
+for (const from of ["link", "button"]) {
+  test(`the focus stays in the line when all it shows are too old to show, from a ${from}`, async ({ page }) => {
+    const world = NEEDS_STATES["starts-many"]!;
+    const home = world.home as Home;
+    await show(page, "/", world);
+    const line = page.locator("[data-starts]");
+    await (from === "link" ? line.locator("[data-start]").nth(1) : line.getByRole("button")).focus();
+    await serve(page, { home: { ...home, starts: [], starts_unread: [REPOSITORY] } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(0);
+    await expect(line.getByRole("status")).toBeFocused();
+    // Read again, they are back, and so is the focus.
+    await serve(page, world);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(5);
+    await expect(line.locator("[data-start]").first()).toBeFocused();
+    // Somebody elsewhere on the page stays there.
+    const elsewhere = page.locator("[data-ask] [data-pull]").first();
+    await elsewhere.focus();
+    await serve(page, { home: { ...home, starts: [], starts_unread: [REPOSITORY] } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line.locator("[data-start]")).toHaveCount(0);
+    await expect(elsewhere).toBeFocused();
+  });
+}
+
+test("many workflows to start stay one line, the rest a step away", async ({ page }) => {
+  await show(page, "/", NEEDS_STATES["starts-many"]!);
+  await expect(page.locator("[data-start]:visible")).toHaveCount(5);
+  const rest = page.locator("[data-starts]").getByRole("button");
+  await expect(rest).toHaveText("3 more");
+  await expect(rest).toHaveAttribute("aria-expanded", "false");
+  // It looks like something to press, as the links beside it do, closed and open.
+  await expect(rest).toHaveCSS("text-decoration-line", "underline");
+  await rest.press("Enter");
+  await expect(page.locator("[data-start]:visible")).toHaveCount(8);
+  await expect(rest).toHaveAttribute("aria-expanded", "true");
+  await expect(rest).toHaveText("Show fewer");
+  await expect(rest).toHaveCSS("text-decoration-line", "underline");
+  await expect(rest).toBeFocused();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await stills(page, "needs/starts-open");
+  await rest.press("Enter");
+  await expect(page.locator("[data-start]:visible")).toHaveCount(5);
+});
+
+test("a workflow to start keeps the focus when one before it leaves", async ({ page }) => {
+  const world = NEEDS_STATES["starts-many"]!;
+  const home = world.home as Home;
+  await show(page, "/", world);
+  await page.locator("[data-starts]").getByRole("button").click();
+  const sixth = page.locator("[data-start]").nth(5);
+  await expect(sixth).toHaveAttribute("href", home.starts[5]!.url);
+  await sixth.focus();
+  await serve(page, { home: { ...home, starts: home.starts.slice(1) } });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("[data-start]")).toHaveCount(7);
+  const fifth = page.locator("[data-start]").nth(4);
+  await expect(fifth).toHaveAttribute("href", home.starts[5]!.url);
+  await expect(fifth).toBeFocused();
+});
+
+for (const opened of [false, true]) {
+  test(`the focus goes to the last of the workflows to start when "${opened ? "Show fewer" : "more"}" leaves, and only then`, async ({ page }) => {
+    const world = NEEDS_STATES["starts-many"]!;
+    const home = world.home as Home;
+    const links = page.locator("[data-start]");
+    const rest = page.locator("[data-starts]").getByRole("button");
+    /** The page reads again, and only the first `n` still wait. */
+    const left = async (n: number, shown: number) => {
+      await serve(page, { home: { ...home, starts: home.starts.slice(0, n) } });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(links).toHaveCount(shown);
+      await expect(rest).toHaveCount(n > 5 ? 1 : 0);
+    };
+    await show(page, "/", world);
+    if (opened) await rest.click();
+    await rest.focus();
+    // One less, and the control stays with its focus.
+    await left(7, opened ? 7 : 5);
+    if (!opened) await expect(rest).toHaveText("2 more");
+    await expect(rest).toBeFocused();
+    await left(5, 5);
+    await expect(links.last()).toBeFocused();
+    // Somebody elsewhere on the page stays there when it leaves.
+    await left(8, opened ? 8 : 5);
+    const elsewhere = page.locator("[data-ask] [data-pull]").first();
+    await elsewhere.focus();
+    await left(5, 5);
+    await expect(elsewhere).toBeFocused();
+  });
+}
+
+test("the workflows to start keep the focus and stay open when the last ask leaves and a first one comes", async ({ page }) => {
+  const world = NEEDS_STATES["starts-many"]!;
+  const home = world.home as Home;
+  const links = page.locator("[data-start]");
+  const rest = page.locator("[data-starts]").getByRole("button");
+  /** The page reads again and shows what the host says now, under `headline`. */
+  const reads = async (more: Partial<Home>, headline: string) => {
+    await serve(page, { home: { ...home, ...more } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("[data-headline]")).toHaveText(headline);
+  };
+  /** Every way the page may look, from asks to none and back. */
+  const everyWay = async (stays: () => Promise<void>) => {
+    await stays();
+    await reads({ asks: [] }, "Only workflows to start");
+    await stays();
+    await reads({ asks: [], unsure: 1 }, "Not known right now");
+    await stays();
+    await reads({ asks: [], finding: true }, "Finding your repositories");
+    await stays();
+    await reads({}, "Needs you");
+    await stays();
+  };
+  await show(page, "/", world);
+
+  await links.nth(1).focus();
+  await everyWay(async () => {
+    await expect(links).toHaveCount(5);
+    await expect(links.nth(1)).toBeFocused();
+  });
+  // Opened, the rest stays open, also the link in it that has the focus, then its button.
+  await rest.click();
+  await links.nth(6).focus();
+  await everyWay(async () => {
+    await expect(links).toHaveCount(8);
+    await expect(rest).toHaveAttribute("aria-expanded", "true");
+    await expect(links.nth(6)).toBeFocused();
+  });
+  await rest.focus();
+  await everyWay(async () => {
+    await expect(rest).toHaveText("Show fewer");
+    await expect(rest).toBeFocused();
+  });
 });
 
 test("repositories GitHub did not answer about are said, never shown as nothing waiting", async ({ page }) => {

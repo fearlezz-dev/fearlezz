@@ -52,6 +52,17 @@ login: string,
  */
 asks: Array<Waiting>, 
 /**
+ * Pull requests whose workflows wait for someone to start them on GitHub, where this person
+ * may, the longest waiting first. They are no asks: nothing counts them or notifies of them.
+ */
+starts: Array<Start>, 
+/**
+ * Repositories where workflows this person may start may wait too, which the host could not
+ * read since: a webhook said so, the read after one was started failed, or what it read is too
+ * old to show. In the order of their repositories, and no asks either.
+ */
+starts_unread: Array<string>, 
+/**
  * How many repositories GitHub did not answer about, so what waits there is not known.
  */
 unsure: number, 
@@ -91,6 +102,28 @@ path: string,
 words: string, 
 /**
  * Since when it waits, in seconds since the epoch.
+ */
+since: number, };
+
+export type Start = { 
+/**
+ * `owner/name` as GitHub spells it.
+ */
+repository: string, 
+/**
+ * The pull request's number.
+ */
+pull: number, 
+/**
+ * Its title.
+ */
+title: string, 
+/**
+ * Its page on GitHub, where they are started.
+ */
+url: string, 
+/**
+ * Since when the oldest of them waits, in seconds since the epoch.
  */
 since: number, };
 

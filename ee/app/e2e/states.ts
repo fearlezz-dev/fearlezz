@@ -26,6 +26,7 @@ import type {
   Snapshot,
   Source,
   Viewer,
+  Start,
   Waiting,
   Weakening,
 } from "../src/proof";
@@ -1274,6 +1275,8 @@ export const HOME_STATES: Record<string, World> = {
     home: {
       login: "mara",
       asks: LOOKS,
+      starts: [],
+      starts_unread: [],
       unsure: 0,
       finding: false,
       waits: [
@@ -1304,6 +1307,8 @@ export const HOME_STATES: Record<string, World> = {
     home: {
       login: "mara",
       asks: [],
+      starts: [],
+      starts_unread: [],
       unsure: 0,
       finding: false,
       waits: [],
@@ -1312,15 +1317,17 @@ export const HOME_STATES: Record<string, World> = {
     },
   },
   // GitHub did not answer about the only repository they read before.
-  unsure: { home: { login: "mara", asks: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
+  unsure: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 1, finding: false, waits: [], mine: [], repositories: [] } },
   // Someone whose repositories have sent no proof, and someone whose are still being found.
-  empty: { home: { login: "mara", asks: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
-  finding: { home: { login: "mara", asks: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
+  empty: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 0, finding: false, waits: [], mine: [], repositories: [] } },
+  finding: { home: { login: "mara", asks: [], starts: [], starts_unread: [], unsure: 0, finding: true, waits: [], mine: [], repositories: [] } },
   // Names as long as GitHub takes them, and every way a default branch may stand.
   "long-names": {
     home: {
       login: "a-developer-with-a-login-of-39-characters",
       asks: LOOKS,
+      starts: [],
+      starts_unread: [],
       unsure: 1,
       finding: false,
       waits: [],
@@ -1477,6 +1484,10 @@ export const UNSTABLE_WORLD: World = {
 /** Mara's home, with `asks` waiting for them. */
 const needing = (asks: Waiting[], more: Partial<Home> = {}): World => ({ home: { ...(HOME_STATES.waits!.home as Home), asks, ...more } });
 
+/** `n` pull requests whose workflows GitHub holds until someone starts them. */
+const held = (n: number): Start[] =>
+  Array.from({ length: n }, (_, i) => ({ repository: REPOSITORY, pull: 300 + i, title: `docs: fix typo ${i + 1}`, url: `https://github.com/${REPOSITORY}/pull/${300 + i}`, since: NOW - 3600 * (n - i) }));
+
 /** The overview's states: the still's screen is `needs/<name>`. */
 export const NEEDS_STATES: Record<string, World> = {
   overview: needing(ASKS),
@@ -1488,6 +1499,13 @@ export const NEEDS_STATES: Record<string, World> = {
   "unsure-all": needing([], { unsure: 2 }),
   // Someone new, whose repositories the host still looks for.
   finding: needing([], { finding: true, waits: [], mine: [], repositories: [] }),
+  // Pull requests whose workflows wait to be started on GitHub: beside asks, alone, and many.
+  starts: needing(ASKS, { starts: held(2) }),
+  "starts-only": needing([], { starts: held(1) }),
+  "starts-many": needing(LOOKS.slice(0, 1), { starts: held(8) }),
+  // Some may wait that the host could not read: alone, and beside asks and those it knows.
+  "starts-unread": needing([], { starts_unread: [REPOSITORY] }),
+  "starts-unread-some": needing(LOOKS.slice(0, 1), { starts: held(2), starts_unread: [REPOSITORY, "mara/site"] }),
   // More than any window holds.
   many: needing(Array.from({ length: 24 }, (_, i) => ask("look", 200 + i, `feat: part ${i + 1} of the redesign`, `${i + 2} pictures to look at.`, 24 * 60 - i))),
 };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietLine, short, tabTitle, titleOf, unsureLine } from "./needs";
-import type { AskKind, Listed, ListedStanding, Waiting } from "./proof";
+import { columns, from, gapLine, keyOf, leadsTo, measureLine, moveOf, moved, quietHead, quietLine, short, startsShown, startsUnreadLine, tabTitle, titleOf, unsureLine } from "./needs";
+import type { AskKind, Listed, ListedStanding, Start, Waiting } from "./proof";
 
 const NOW = 1_795_000_000;
 const MIN = 60;
@@ -86,5 +86,38 @@ describe("a card", () => {
     for (const kind of ["merge", "accept", "stuck", "conflict"] as const) {
       expect(leadsTo(ask(kind, 7, 0)).href).toBe("/owner/site/pull/7");
     }
+  });
+});
+
+describe("workflows that wait to be started on GitHub", () => {
+  const start = (pull: number): Start => ({ repository: "owner/site", pull, title: `Change ${pull}`, url: `https://github.com/owner/site/pull/${pull}`, since: NOW });
+  const starts = (n: number) => Array.from({ length: n }, (_, i) => start(i + 1));
+
+  test("nothing needs the person is only said when none of them waits either", () => {
+    expect(quietHead({ starts: [], starts_unread: [] })).toBe("Nothing needs you");
+    expect(quietHead({ starts: starts(1), starts_unread: [] })).toBe("Only workflows to start");
+    expect(quietHead({ starts: starts(1), starts_unread: ["owner/site"] })).toBe("Only workflows to start");
+    // What the host could not read may wait, so it never looks like nothing.
+    expect(quietHead({ starts: [], starts_unread: ["owner/site"] })).toBe("Workflows may wait to start");
+  });
+
+  test("where some may wait that the host could not read is said, beside those it knows", () => {
+    expect(startsUnreadLine({ starts: starts(1), starts_unread: [] })).toBeUndefined();
+    expect(startsUnreadLine({ starts: [], starts_unread: ["owner/site"] })).toBe("Some may wait in owner/site. Fearlezz keeps checking.");
+    expect(startsUnreadLine({ starts: starts(2), starts_unread: ["owner/site"] })).toBe("More may wait in owner/site. Fearlezz keeps checking.");
+    expect(startsUnreadLine({ starts: [], starts_unread: ["owner/site", "owner/docs"] })).toBe("Some may wait in 2 repositories. Fearlezz keeps checking.");
+  });
+
+  test("a few show as links, the rest one step away, none left out", () => {
+    const pulls = (all: readonly Start[]) => all.map((s) => s.pull);
+    const shown = (n: number, all: boolean) => {
+      const { shown, more } = startsShown(starts(n), all);
+      return [pulls(shown), more];
+    };
+    expect(shown(0, false)).toEqual([[], 0]);
+    expect(shown(5, false)).toEqual([[1, 2, 3, 4, 5], 0]);
+    expect(shown(7, false)).toEqual([[1, 2, 3, 4, 5], 2]);
+    // Opened, they are one list, so a link never moves to another when one before it leaves.
+    expect(shown(7, true)).toEqual([[1, 2, 3, 4, 5, 6, 7], 2]);
   });
 });

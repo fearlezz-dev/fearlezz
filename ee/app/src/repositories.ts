@@ -1,12 +1,12 @@
 // What the repositories page says, apart from the DOM: how the default branches stand, what of a
 // repository's open work waits or fails, and a line about each work of the person's own.
 
-import { asksLine, gapLine } from "./needs";
+import { asksLine, gapLine, quietHead } from "./needs";
 import type { Home, Listed, ListedStanding, Watched } from "./proof";
 import { branchStands, failedSoFar, isLocal } from "./repository";
 
-/** The way to the overview, by the overview's own count of asks. */
-export const inboxLine = (asks: number): string => (asks === 0 ? "Nothing needs you" : `${asksLine(asks)} ${asks === 1 ? "needs" : "need"} you`);
+/** The way to the overview, by the overview's own count of asks; with none, what it says then. */
+export const inboxLine = (asks: number, home: Pick<Home, "starts" | "starts_unread">): string => (asks === 0 ? quietHead(home) : `${asksLine(asks)} ${asks === 1 ? "needs" : "need"} you`);
 
 /** How many asks are known, never a plain count while more may wait. */
 export function asksKnown(home: Pick<Home, "asks" | "unsure" | "finding">): string {

@@ -51,6 +51,8 @@ mod said;
 mod share;
 #[path = "host/showcase.rs"]
 mod showcase;
+#[path = "host/starts.rs"]
+mod starts;
 #[path = "host/state.rs"]
 mod state;
 #[path = "host/varying.rs"]
@@ -945,6 +947,46 @@ fn main() {
         (
             "someone_new_is_told_while_their_repositories_are_still_found",
             home::someone_new_is_told_while_their_repositories_are_still_found,
+        ),
+        (
+            "a_held_workflow_is_shown_to_who_may_start_it_until_it_moves",
+            starts::a_held_workflow_is_shown_to_who_may_start_it_until_it_moves,
+        ),
+        (
+            "only_a_workflow_that_waits_to_start_is_shown",
+            starts::only_a_workflow_that_waits_to_start_is_shown,
+        ),
+        (
+            "a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown",
+            starts::a_held_workflow_github_no_longer_answers_for_is_said_to_be_unknown,
+        ),
+        (
+            "a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown",
+            starts::a_held_workflow_only_a_webhook_told_of_is_said_to_be_unknown,
+        ),
+        (
+            "a_started_workflow_does_not_settle_the_others_of_its_commit",
+            starts::a_started_workflow_does_not_settle_the_others_of_its_commit,
+        ),
+        (
+            "a_read_without_the_app_does_not_say_that_nothing_is_held",
+            starts::a_read_without_the_app_does_not_say_that_nothing_is_held,
+        ),
+        (
+            "a_held_workflow_is_read_again_before_repositories_never_read",
+            starts::a_held_workflow_is_read_again_before_repositories_never_read,
+        ),
+        (
+            "a_repository_a_webhook_named_gets_its_turn_however_often_others_are",
+            starts::a_repository_a_webhook_named_gets_its_turn_however_often_others_are,
+        ),
+        (
+            "a_webhook_during_a_read_wins_over_what_it_found",
+            starts::a_webhook_during_a_read_wins_over_what_it_found,
+        ),
+        (
+            "one_read_looks_at_so_many_pull_requests_and_runs_only",
+            starts::one_read_looks_at_so_many_pull_requests_and_runs_only,
         ),
         (
             "the_overview_asks_each_person_only_what_they_may_do",

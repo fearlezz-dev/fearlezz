@@ -18,6 +18,8 @@ const listed = (repository: string, branch: string, number?: number): Listed => 
 const home: Home = {
   login: "someone",
   asks: [],
+  starts: [],
+  starts_unread: [],
   unsure: 0,
   finding: false,
   waits: [listed("owner/site", "feat/pricing", 12)],

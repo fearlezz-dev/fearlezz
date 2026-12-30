@@ -46,6 +46,7 @@ mod settings;
 mod share;
 mod showcase;
 mod shown;
+mod starts;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod webhook;
@@ -56,7 +57,8 @@ use worker::{Env, Request, Response, Result, event};
 
 /// The host's schedule (`wrangler.toml`): stores the repositories the app is installed on with
 /// their default branches, and a watchdog that wakes the rooms of works whose due time passed
-/// while their alarm never ran (`reconcile::watchdog`). Everything else the host asks GitHub,
+/// while their alarm never ran (`reconcile::watchdog`), and reads which pull requests have
+/// workflows someone must start (`starts::refresh`). Everything else the host asks GitHub,
 /// each work's room asks on its own alarm.
 #[event(scheduled)]
 async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::ScheduleContext) {
@@ -69,6 +71,13 @@ async fn scheduled(_event: worker::ScheduledEvent, env: Env, _ctx: worker::Sched
     }
     if let Err(error) = reconcile::watchdog(&env).await {
         worker::console_error!("the rooms of overdue works were not woken: {error}");
+    }
+    let started = async {
+        let config = Config::from(&env)?;
+        starts::refresh(&env, &config).await
+    };
+    if let Err(error) = started.await {
+        worker::console_error!("the workflows that wait to be started were not read: {error}");
     }
 }
 
