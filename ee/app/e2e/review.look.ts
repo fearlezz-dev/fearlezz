@@ -46,6 +46,8 @@ test("the work's page offers no accept while no run may be accepted", async ({ p
   await show(page, WORK_PATH, world);
   await expect(page.locator("[data-accept]").first()).toBeDisabled();
   await expect(page.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  // Checking the work again is enough for a review from before it named a run, so that comes first.
+  await expect(page.locator("[data-accept-none]")).toContainText(/run \/check all again in Admin.* Push again only when this stays/);
 });
 
 // The host may be on the far side of the world: what a person says shows before it answers.

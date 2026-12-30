@@ -52,6 +52,8 @@ test("a weaker proof no run may be accepted for says why, and A asks nothing", a
   const admin = section(page);
   await expect(admin.locator("[data-admin-accept]")).toBeDisabled();
   await expect(admin.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  // Checking the work again is enough for a review from before it named a run, so that comes first.
+  await expect(admin.locator("[data-accept-none]")).toContainText(/run \/check all again in Admin.* Push again only when this stays/);
   await expect(admin.locator("[data-admin-accept] kbd")).toHaveCount(0);
   await page.keyboard.press("a");
   await expect(admin.locator("[data-accept-confirm]")).toHaveCount(0);

@@ -288,7 +288,7 @@ async function told(list: readonly Shown[], change: (ps: readonly Shown[]) => Wo
 }
 
 /** Why no accept is offered, when the review names no run for one. */
-export const NO_ACCEPT = "No CI run can be accepted now: the newest one is not done or weakens nothing, or GitHub does not say which is newest. Let CI end, or push again, and let only one workflow prove a commit.";
+export const NO_ACCEPT = "No CI run can be accepted now: the newest one is not done or weakens nothing, GitHub does not say which is newest, or this review is from an older Fearlezz. Let CI end, then run /check all again in Admin on the repository's page. Push again only when this stays, and let only one workflow prove a commit.";
 
 /** What a page showed of a weaker proof: the commit and everything it weakens. */
 export type Weakened = { head: string; weakened: Weakening[] };
