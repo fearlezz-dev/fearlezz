@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use anyhow::{Context as _, Result};
 use globset::{GlobBuilder, GlobMatcher};
 use quick_xml::Error;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 /// What a glob starts with to name files in the run's own folder.
 const OUT: &str = "$FEARLEZZ_OUT/";
@@ -25,8 +25,9 @@ pub(crate) const LOG: &str = "output.log";
 /// nobody can read, 2 a JUnit report with a failure that a skip or tags a test printed hid, 3 one
 /// with a failure that a comment or CDATA a test printed hid, 4 a cargo build whose failed build
 /// script an old lint hid, 5 joined commands before an `|| exit 1` whose last one an old finding
-/// hid. Stored with each result, never part of its key, by which verdicts on pictures hold.
-pub(crate) const READERS: u32 = 5;
+/// hid, 6 a SARIF result that blocks and names no file, which was taken for one on a line the change
+/// did not touch. Stored with each result, never part of its key, by which verdicts on pictures hold.
+pub(crate) const READERS: u32 = 6;
 
 /// The first of [`READERS`] that reads a JUnit report as this one does.
 pub(crate) const JUNIT_READER: u32 = 3;
@@ -39,6 +40,9 @@ pub(crate) const CARGO_READER: u32 = 4;
 
 /// The first of [`READERS`] that finds the last of joined commands before an `|| exit 1`.
 pub(crate) const JOINED_READER: u32 = 5;
+
+/// The first of [`READERS`] that places a SARIF result as this one does.
+pub(crate) const SARIF_READER: u32 = 6;
 
 /// Where a run left what its tools wrote.
 #[derive(Clone, Copy)]
@@ -363,6 +367,18 @@ impl<'t> Xml<'t> {
             }
             return Some(event);
         }
+    }
+
+    /// The value of the attribute `name` of an XML element, unescaped.
+    pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
+        let a = tag.try_get_attribute(name).ok()??;
+        Some(
+            match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                Ok(v) => v.into_owned(),
+                // An entity XML does not define (such as `&nbsp;`) is left as written.
+                Err(_) => a.value.into_owned(),
+            },
+        )
     }
 
     /// Where in the text the next event starts.

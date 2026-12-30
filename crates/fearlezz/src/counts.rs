@@ -433,18 +433,6 @@ pub(crate) fn is_from(case: &Case, path: &str) -> bool {
     class == path || class == module || class.starts_with(&format!("{module}.")) || last == stem
 }
 
-/// The value of the attribute `name` of an XML element, unescaped.
-pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
-    let a = tag.try_get_attribute(name).ok()??;
-    Some(
-        match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-            Ok(v) => v.into_owned(),
-            // An entity XML does not define (such as `&nbsp;`) is left as written.
-            Err(_) => a.value.into_owned(),
-        },
-    )
-}
-
 /// The elements of a JUnit report that say which tests ran and how they went.
 const ELEMENTS: [&str; 8] = [
     "testsuites",
@@ -481,7 +469,7 @@ impl Skip {
     /// What the `<skipped>` of a test says: still to do as Node's runner writes it, or tagged
     /// `[!mayfail]` or `[!shouldfail]` as Catch2 does.
     fn of(tag: &BytesStart<'_>) -> Self {
-        let says = |name, words| attr(tag, name).is_some_and(|said| said == words);
+        let says = |name, words| Xml::attr(tag, name).is_some_and(|said| said == words);
         if says("type", "todo") || says("message", "TEST_CASE tagged with !mayfail") {
             Self::MayFail
         } else {
@@ -721,14 +709,14 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
         match tag.local_name().as_ref() {
             "testcase" if open.prints() => open.printed += usize::from(!empty),
             "testcase" => {
-                let name = attr(&tag, "name").unwrap_or_default();
-                let name = match attr(&tag, "classname").filter(|c| !c.is_empty()) {
+                let name = Xml::attr(&tag, "name").unwrap_or_default();
+                let name = match Xml::attr(&tag, "classname").filter(|c| !c.is_empty()) {
                     Some(class) => format!("{class}::{name}"),
                     None => name,
                 };
                 let case = Case {
                     name,
-                    file: attr(&tag, "file"),
+                    file: Xml::attr(&tag, "file"),
                     failed: false,
                     flaky: false,
                     output: None,

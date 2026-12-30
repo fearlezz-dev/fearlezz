@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.11](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.10...v0.18.11) (2026-12-29)
+
+
+### Bug Fixes
+
+* a blocking SARIF result that names no file no longer passes ([#303](https://github.com/fearlezz-dev/fearlezz/issues/303)) ([b53c06a](https://github.com/fearlezz-dev/fearlezz/commit/b53c06a9251be9d846d1feca69a6481871b91391))
+
 ## [0.18.10](https://github.com/fearlezz-dev/fearlezz/compare/v0.18.9...v0.18.10) (2026-12-29)
 
 
