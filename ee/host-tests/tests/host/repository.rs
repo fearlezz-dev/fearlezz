@@ -369,6 +369,50 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
     );
 }
 
+/// GitHub may have said that a branch is gone just before it was pushed again, and the room keep
+/// that answer after CI or a developer began to open a run there and before the run is in. A
+/// trigger on this one work alone keeps it at that very moment, as `reconcile::observe` does. The
+/// run still opens the work, and only the branch deleted after it closes the work again.
+pub(crate) fn a_branch_said_gone_as_its_run_opens_stays_open() {
+    let branch = "list/pushed-as-asked";
+    let path = &format!("/owner/listing/work/{branch}");
+    let ci = Job::push("owner/listing", branch);
+    ci.open(&["tests"]);
+    observed_work("owner/listing", branch);
+    let worker = &world().worker;
+    let which = format!("repo = 'owner/listing' AND branch = '{branch}'");
+    let works = worker.query(&format!("SELECT id FROM works WHERE {which}"));
+    let work = works[0]["id"].as_str().unwrap();
+    let reader = sign_in("reader-code", "/");
+
+    let local = Job::local("owner/listing", branch, &cli_token("writer"));
+    // `head_at` holds the round, which says that the trigger ran in it.
+    for (round, who, job) in [
+        (1, "CI", ci.at(&commit("l410"), 410)),
+        (2, "a developer", local.at(&commit("l411"), 0)),
+    ] {
+        worker.sql(&format!(
+            "CREATE TRIGGER said_gone_as_its_run_opens BEFORE INSERT ON runs WHEN NEW.work = '{work}' \
+             BEGIN UPDATE works SET gone = 1, head_at = {round} WHERE id = NEW.work AND gone IS NULL; END"
+        ));
+        job.open(&["tests"]);
+        worker.sql("DROP TRIGGER said_gone_as_its_run_opens");
+        let kept = worker.query(&format!("SELECT head_at FROM works WHERE {which}"));
+        assert_eq!(kept[0]["head_at"].as_f64(), Some(f64::from(round)), "{who}");
+        let all = listing(&reader);
+        assert!(
+            listed(&all, path)["work"].get("closed").is_none(),
+            "a run of {who} opens its work: {all:#}"
+        );
+    }
+
+    world().github.delete_branch("owner/listing", branch);
+    let answer = webhook("delete", &deleted("branch", branch));
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let all = listing(&reader);
+    assert_eq!(listed(&all, path)["work"]["closed"], true, "{all:#}");
+}
+
 /// Has the schedule find the works `which` names overdue and waits until their rooms observed
 /// each again, so each read what GitHub says now.
 fn swept(sweep: &Sweep, which: &str) {

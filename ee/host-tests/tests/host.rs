@@ -987,6 +987,10 @@ fn main() {
             repository::a_deleted_branch_closes_its_work,
         ),
         (
+            "a_branch_said_gone_as_its_run_opens_stays_open",
+            repository::a_branch_said_gone_as_its_run_opens_stays_open,
+        ),
+        (
             "the_schedule_closes_a_work_whose_branch_is_gone",
             repository::the_schedule_closes_a_work_whose_branch_is_gone,
         ),
