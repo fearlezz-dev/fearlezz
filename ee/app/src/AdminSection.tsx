@@ -48,7 +48,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { whileSeen } from "./reading";
-import { NO_ACCEPT, type Weakened, accept } from "./review";
+import { LOOK_MS, NO_ACCEPT, type Weakened, accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -56,9 +56,10 @@ import "./admin.css";
 /** What the host says of the admin section: its answer, or that the person must sign in. */
 type Read = { kind: "admin"; admin: Admin } | { kind: "signed-out" };
 
-async function adminOf(repository: string): Promise<Read> {
+async function adminOf(repository: string, limit?: AbortSignal): Promise<Read> {
   const answer = await fetch(`/api/v2/admin/${repository}`, {
     credentials: "same-origin",
+    ...(limit ? { signal: limit } : {}),
   });
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
@@ -143,8 +144,10 @@ export function AdminSection(props: {
   const [old, setOld] = createSignal(false);
   const [read, { refetch, mutate }] = createResource(
     () => props.repository,
-    async (repository) => {
-      const said = await adminOf(repository);
+    // The first read shows nothing meanwhile and may take its time. One that reads again may have a
+    // question open, which must not wait on it for ever.
+    async (repository: string, { refetching }: { refetching: unknown }): Promise<Read> => {
+      const said = await adminOf(repository, refetching ? AbortSignal.timeout(LOOK_MS) : undefined);
       setOld(false);
       return said;
     },
@@ -263,7 +266,7 @@ export function AdminSection(props: {
       const before = asked;
       const late = () => asked !== before;
       reading = true;
-      adminOf(props.repository)
+      adminOf(props.repository, AbortSignal.timeout(LOOK_MS))
         .then(
           (said) => {
             if (late()) return;

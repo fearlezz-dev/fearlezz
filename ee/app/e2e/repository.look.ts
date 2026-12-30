@@ -9,6 +9,7 @@ import type { Admin } from "../src/admin";
 import type { Listed, Listing, Snapshot } from "../src/proof";
 import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled, show } from "./host";
+import { limits } from "./limits";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
 
@@ -705,6 +706,44 @@ for (const [name, ends, back] of [
       expect(shown).toEqual([{ head: full.weaker[0]!.head, weakened: full.weaker[0]!.weakened }]);
     });
   }
+}
+
+// A read that hangs is let go of, whoever asked for it, so that the next one can say who may accept.
+for (const [name, by] of [
+  ["by itself", "itself"],
+  ["after Check again", "check"],
+] as const) {
+  test(`a read of Admin ${name} that never answers ends the question, and Admin is read again`, async ({ page }) => {
+    const { full, accepted, end, told, back, confirm, admin } = await asking(page);
+    const pass = await limits(page, 10_000);
+    let reads = 0;
+    await page.route("**/api/v2/admin/**", () => void reads++);
+    if (by === "check") {
+      await page.keyboard.press("r");
+      end();
+    } else await back();
+    await expect.poll(() => reads).toBe(1);
+    await page.keyboard.press("a");
+    await page.locator("[data-accept-yes]").focus();
+    await page.waitForTimeout(100);
+    await expect(confirm).toHaveCount(1);
+    await pass();
+    await expect(confirm).toHaveCount(0);
+    await expect(page.locator("#section-admin")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+
+    await told({ json: full });
+    if (by === "check") await admin.locator("[data-retry]").click();
+    else {
+      await expect(admin.locator("[data-admin-accept]")).toBeDisabled();
+      await back();
+    }
+    await expect(admin.locator("[data-admin-accept]")).toBeEnabled();
+    await expect(confirm).toHaveCount(0);
+    expect(accepted).toEqual([]);
+  });
 }
 
 test("the button that asks hands its focus to the section when the live connection drops", async ({ page }) => {
