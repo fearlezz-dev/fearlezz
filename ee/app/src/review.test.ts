@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { hoped } from "./hopes";
+import { resolveNote } from "./notes";
 import { type Shown, picturesOf } from "./pictures";
 import type { Check, Comparison, Note, Picture, Run, SaidAsk, Snapshot } from "./proof";
 import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, looksRight, mayTakeBack, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
@@ -439,6 +441,52 @@ describe("what a looks right says of notes", () => {
     ]);
     sent[1]!.answer();
     await Promise.all(all);
+  });
+
+  test("a note the person's own press before it settles is named still, until the host took that one", async () => {
+    const shared = holding(note("n1", { also: ["menu.png"] }));
+    const first = looksRight(shared, both, [card], "writer");
+    await settle();
+    // The page no longer shows it, but the host may refuse the first over another note, and then has it.
+    const second = looksRight(hoped(shared), both, [menu], "writer");
+    sent[0]!.answer();
+    await first;
+    await settle();
+    expect(showed(1)).toEqual([["menu.png", [{ id: "n1", words: TIGHT }]]]);
+    sent[1]!.answer();
+    await second;
+    const third = looksRight(holding(), both, [menu], "writer");
+    await settle();
+    expect(showed(2)).toEqual([["menu.png", []]]);
+    sent[2]!.answer();
+    await third;
+  });
+
+  test("a note that only let go of the picture, or is being resolved, is named still too", async () => {
+    const shared = holding(note("n1", { also: ["menu.png"] }), note("n2", { picture: "menu.png", words: "Much too tight" }));
+    const first = looksRight(shared, both, [menu], "writer");
+    await settle();
+    // Said again after an undo: leaving the page sends only this one.
+    const again = looksRight(hoped(shared), both, [menu], "writer");
+    sent[0]!.answer();
+    await first;
+    await settle();
+    expect(new Set(sent[1]!.body.said[0]!.notes!.map((n) => n.id))).toEqual(new Set(["n1", "n2"]));
+    sent[1]!.answer();
+    await again;
+
+    const alone = holding(note("n1", { also: ["menu.png"] }));
+    const resolved = resolveNote(alone, alone.notes![0]!, "writer");
+    await settle();
+    // Another person's words come meanwhile: what it names is what the person read.
+    const edited = holding(note("n1", { also: ["menu.png"], words: "Much too tight" }));
+    const after = looksRight(hoped(edited), both, [menu], "writer");
+    sent[2]!.answer();
+    await resolved;
+    await settle();
+    expect(showed(3)).toEqual([["menu.png", [{ id: "n1", words: TIGHT }]]]);
+    sent[3]!.answer();
+    await after;
   });
 
   test("words given anew are other words", async () => {

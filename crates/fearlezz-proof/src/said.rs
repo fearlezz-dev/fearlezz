@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::events::WorkChange;
-use crate::notes::{Note, NoteState};
+use crate::notes::{Note, NoteState, words_key};
 use crate::review::Verdict;
 
 /// The most sayings one ask holds. A page with more sends them in several.
@@ -57,6 +57,49 @@ pub struct Saying {
     /// refuses it, or on a film that varies by itself takes back only their own too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
+    /// The open notes the page showed on the picture as a looks right was pressed, with those the
+    /// person had just answered there; empty when there was none. The looks right is refused when
+    /// another is open there, or one of these in other words, since it would settle what the person
+    /// never read. A page from before it could say this leaves it out, and its looks right settles
+    /// whatever is open. With `rest` it settles no note, so there is nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub notes: Option<Vec<NoteSeen>>,
+}
+
+impl Saying {
+    /// The first of the notes `open` on the picture that the page did not show as it is to `by`,
+    /// who says this. None too when the page did not say what it showed.
+    pub fn unseen<'a>(&self, open: &'a [Note], by: &str) -> Option<&'a Note> {
+        let seen = self.notes.as_ref()?;
+        open.iter()
+            .filter(|note| note.on(&self.check, &self.picture))
+            .find(|note| !seen.iter().any(|seen| seen.is(note, by)))
+    }
+}
+
+/// An open note as a page showed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct NoteSeen {
+    /// Its id. None for the person's own that the host had not named yet: their note in these
+    /// words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub id: Option<String>,
+    /// Its words, by their key (`notes::words_key`).
+    pub words: String,
+}
+
+impl NoteSeen {
+    /// Whether this is `note` as it stands, shown to `by`.
+    fn is(&self, note: &Note, by: &str) -> bool {
+        let named = match &self.id {
+            Some(id) => *id == note.id,
+            None => note.by == by,
+        };
+        named && self.words == words_key(&note.words)
+    }
 }
 
 /// What a page asks: `POST /api/v2/runs/<run>/said`.
