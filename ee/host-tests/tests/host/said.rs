@@ -575,3 +575,173 @@ pub(crate) fn a_looks_right_and_its_undo_in_one_ask_come_to_nothing() {
     );
     right_on(&snapshot(185), &[picture(1)]);
 }
+
+/// What the page names a note in these words by (`fearlezz_proof::notes::words_key`).
+const TOO_TIGHT: &str = "56552541b1b1eb65";
+
+/// A looks right on picture `k` by a page that showed exactly `notes` on it.
+fn right_showing(k: usize, tag: &str, notes: &Value) -> Value {
+    let mut saying = right(k, tag);
+    saying["notes"] = notes.clone();
+    saying
+}
+
+/// The open notes of the work, by id: the words, and every picture each is on.
+fn open_notes(snapshot: &Value) -> Vec<(String, String, Vec<String>)> {
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    snapshot["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| {
+            let also = n["also"].as_array().into_iter().flatten().map(word);
+            let on = std::iter::once(word(&n["picture"])).chain(also).collect();
+            (word(&n["id"]), word(&n["words"]), on)
+        })
+        .collect()
+}
+
+pub(crate) fn a_looks_right_settles_only_the_notes_it_was_shown() {
+    let job = Job::pull("owner/review", 270, "review/unseen-note").at(&commit("a270"), 1270);
+    let run = proven_stills(&job, "seen", 3);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let ask = |said: Value| {
+        refused(&say(
+            &run,
+            "said",
+            Some(&writer),
+            &[],
+            &json!({ "said": said, "id": "press" }),
+        ))
+    };
+
+    // A yes on a change of three pictures, pressed while no note was there: another person's on
+    // the second reaches the host before it. The others look right all the same.
+    note(&run, &admin, 1, &[]);
+    let none = json!([]);
+    let pressed: Vec<Value> = (0..3).map(|k| right_showing(k, "seen", &none)).collect();
+    assert_eq!(ask(json!(pressed)), [1], "the one with the unseen note");
+    let now = snapshot(270);
+    right_on(&now, &[picture(0), picture(2)]);
+    let notes = open_notes(&now);
+    assert_eq!(notes.len(), 1, "{now:#}");
+    review_is(270, "needs_change");
+
+    // Shown, and edited before the press arrives: the new words were not read.
+    let id = notes[0].0.clone();
+    let shown = json!([{ "id": id, "words": TOO_TIGHT }]);
+    let words = json!({ "words": "Much too tight" });
+    let answer = notes::edit(&id, Some(&admin), &words);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let pressed = json!([right_showing(1, "seen", &shown)]);
+    assert_eq!(ask(pressed.clone()), [0], "other words than it showed");
+    assert_eq!(open_notes(&snapshot(270))[0].1, "Much too tight");
+
+    // The control: with the words it showed, the press settles it.
+    let answer = notes::edit(&id, Some(&admin), &json!({ "words": "Too tight" }));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(ask(pressed), NONE, "exactly what it showed");
+    let now = snapshot(270);
+    right_on(&now, &[picture(0), picture(1), picture(2)]);
+    assert!(open_notes(&now).is_empty(), "{now:#}");
+    review_is(270, "approved");
+}
+
+pub(crate) fn a_looks_right_takes_no_picture_from_a_note_it_was_not_shown() {
+    let job = Job::pull("owner/review", 271, "review/unseen-also").at(&commit("a271"), 1271);
+    let run = proven_stills(&job, "also", 4);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let ask = |said: Value| {
+        refused(&say(
+            &run,
+            "said",
+            Some(&writer),
+            &[],
+            &json!({ "said": said, "id": "press" }),
+        ))
+    };
+    note(&run, &admin, 0, &[1, 2]);
+    let whole = open_notes(&snapshot(271));
+    let none = json!([]);
+    assert_eq!(ask(json!([right_showing(1, "also", &none)])), [0]);
+    assert_eq!(open_notes(&snapshot(271)), whole, "it lets go of nothing");
+
+    // Shown, it lets go of the second. What the first press of an ask settles, the next no longer
+    // shows: the note is settled by its own picture, and the third says it showed none.
+    let shown = json!([{ "id": whole[0].0, "words": TOO_TIGHT }]);
+    assert_eq!(ask(json!([right_showing(1, "also", &shown)])), NONE);
+    assert_eq!(
+        open_notes(&snapshot(271))[0].2,
+        [picture(0), picture(2)],
+        "it let go of the second only"
+    );
+    let both = json!([
+        right_showing(0, "also", &shown),
+        right_showing(2, "also", &none)
+    ]);
+    assert_eq!(ask(both), NONE);
+    let now = snapshot(271);
+    right_on(&now, &[picture(0), picture(1), picture(2)]);
+    assert!(open_notes(&now).is_empty(), "{now:#}");
+}
+
+pub(crate) fn a_looks_right_settles_ones_own_note_on_its_way_but_never_others_words_in_it() {
+    let job = Job::pull("owner/review", 272, "review/own-note").at(&commit("a272"), 1272);
+    let run = proven_stills(&job, "own", 2);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let ask = |said: Value| {
+        refused(&say(
+            &run,
+            "said",
+            Some(&writer),
+            &[],
+            &json!({ "said": said, "id": "press" }),
+        ))
+    };
+    // The page showed the writer's own note before the host had named it.
+    let own = json!([{ "words": TOO_TIGHT }]);
+    note(&run, &writer, 0, &[]);
+    assert_eq!(ask(json!([right_showing(0, "own", &own)])), NONE);
+    assert!(open_notes(&snapshot(272)).is_empty());
+
+    // Another person gave it other words meanwhile, or made one in the same words.
+    note(&run, &writer, 0, &[]);
+    let id = open_notes(&snapshot(272))[0].0.clone();
+    let words = json!({ "words": "Much too tight" });
+    let answer = notes::edit(&id, Some(&admin), &words);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    note(&run, &admin, 1, &[]);
+    let pressed = json!([right_showing(0, "own", &own), right_showing(1, "own", &own)]);
+    assert_eq!(ask(pressed), [0, 1]);
+    assert_eq!(open_notes(&snapshot(272)).len(), 2);
+}
+
+pub(crate) fn a_looks_right_and_notes_at_once_never_meet_on_a_picture() {
+    let job = Job::pull("owner/review", 273, "review/yes-race").at(&commit("a273"), 1273);
+    let run = proven_stills(&job, "yes race", 12);
+    let writer = sign_in("writer-code", "/");
+    let admin = sign_in("admin-code", "/");
+    let said: Vec<Value> = (0..12)
+        .map(|k| right_showing(k, "yes race", &json!([])))
+        .collect();
+    let all = json!({ "said": said, "id": "press" });
+    let status = std::thread::scope(|s| {
+        let press = s.spawn(|| say(&run, "said", Some(&writer), &[], &all).status);
+        for k in 0..6 {
+            let (run, admin) = (&run, &admin);
+            s.spawn(move || note(run, admin, k, &[]));
+        }
+        press.join().unwrap()
+    });
+    // Notes that kept coming in between ask the person to look again, and then nothing was said.
+    assert!(status == 200 || status == 409, "{status}");
+    let now = snapshot(273);
+    assert_eq!(open_notes(&now).len(), 6, "{now:#}");
+    // No looks right stands under a note either, which would come back once the note is resolved.
+    let unnoted: Vec<String> = (6..12).map(picture).collect();
+    let expected = if status == 200 { unnoted } else { Vec::new() };
+    right_on(&now, &expected);
+}

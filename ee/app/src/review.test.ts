@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type Shown, picturesOf } from "./pictures";
-import type { Check, Comparison, Picture, Run, Snapshot } from "./proof";
-import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, mayTakeBack, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
+import type { Check, Comparison, Note, Picture, Run, SaidAsk, Snapshot } from "./proof";
+import { canAccept, canSay, carried, changedSince, covered, isViewer, localBy, lookAgain, looksRight, mayTakeBack, opening, roleOf, standingOf, toLookAt, unstableOf, verdictOf } from "./review";
 
 const picture: Picture = {
   name: "card.png",
@@ -361,5 +361,107 @@ describe("a change of hundreds of pictures", () => {
     const s: Snapshot = { ...state([r]), verdicts };
     for (const p of picturesOf(r)) expect(standingOf(s, r, p)).toBe("looks_right");
     expect(read).toBeLessThanOrEqual(many);
+  });
+});
+
+describe("what a looks right says of notes", () => {
+  const names = ["card.png", "menu.png"];
+  const first = run("r1", "aaa1111", "k1");
+  const both: Run = {
+    ...first,
+    checks: [{ id: "screens", look: { ...first.checks[0]!.look!, items: names.map((name) => ({ ...picture, name })) }, keys: { "card.png": "k1", "menu.png": "k2" } }],
+  };
+  const [card, menu] = picturesOf(both) as [Shown, Shown];
+  const note = (id: string, fields: Partial<Note> = {}): Note => ({
+    id,
+    check: "screens",
+    picture: "card.png",
+    run: "r1",
+    head: "aaa1111",
+    side: "after",
+    region: { x: 0, y: 0, w: 1, h: 1 },
+    words: "Too tight",
+    by: "admin",
+    at: 5,
+    state: "open",
+    ...fields,
+  });
+  const holding = (...notes: Note[]): Snapshot => ({ ...state([both]), verdicts: [], notes });
+  const TIGHT = "56552541b1b1eb65";
+
+  let sent: { body: SaidAsk; answer: () => void }[] = [];
+  const real = globalThis.fetch;
+  beforeEach(() => {
+    sent = [];
+    globalThis.fetch = ((_: string, init: RequestInit) =>
+      new Promise<Response>((done) => sent.push({ body: JSON.parse(String(init.body)), answer: () => done(new Response('{"refused":[]}')) }))) as typeof fetch;
+  });
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  afterEach(async () => {
+    // Every ask is answered, also those of a test that failed, so none holds up the next test's.
+    for (let k = 0; k < sent.length; k++) {
+      sent[k]!.answer();
+      await settle();
+    }
+    globalThis.fetch = real;
+  });
+  /** What the ask `k` says it showed on each of its pictures. */
+  const showed = (k: number) => sent[k]!.body.said.map((s) => [s.picture, s.notes]);
+
+  test("it names each open note the page showed on the picture, by its words too, and says so when there is none", async () => {
+    const said = looksRight(holding(note("n1", { also: ["menu.png"] }), note("n2"), note("old", { state: "resolved" })), both, [card, menu], "writer");
+    await settle();
+    expect(showed(0)).toEqual([
+      ["card.png", [{ id: "n1", words: TIGHT }, { id: "n2", words: TIGHT }]],
+      ["menu.png", [{ id: "n1", words: TIGHT }]],
+    ]);
+    sent[0]!.answer();
+    await said;
+    const none = looksRight(holding(), both, [card], "writer");
+    await settle();
+    expect(showed(1)).toEqual([["card.png", []]]);
+    sent[1]!.answer();
+    await none;
+  });
+
+  test("one that waits behind another still says what its own press showed, not what came since", async () => {
+    const all = [looksRight(holding(), both, [card], "writer")];
+    await settle();
+    all.push(looksRight(holding(), both, [menu], "writer"));
+    await settle();
+    // Another person's note reaches the page, and the next press is made with it there to read.
+    all.push(looksRight(holding(note("n1", { also: ["menu.png"] })), both, [card], "writer"));
+    sent[0]!.answer();
+    await settle();
+    expect(showed(1)).toEqual([
+      ["menu.png", []],
+      ["card.png", [{ id: "n1", words: TIGHT }]],
+    ]);
+    sent[1]!.answer();
+    await Promise.all(all);
+  });
+
+  test("words given anew are other words", async () => {
+    const said = looksRight(holding(note("n1", { words: "Much too tight" })), both, [card], "writer");
+    await settle();
+    expect(showed(0)).toEqual([["card.png", [{ id: "n1", words: "ecd53f2709502a7e" }]]]);
+    sent[0]!.answer();
+    await said;
+  });
+
+  test("one's own note still on its way has no id of the host yet, so its words name it", async () => {
+    const said = looksRight(holding(note("pending-1", { by: "writer" })), both, [card], "writer");
+    await settle();
+    expect(showed(0)).toEqual([["card.png", [{ words: TIGHT }]]]);
+    sent[0]!.answer();
+    await said;
+  });
+
+  test("everything that was left settles no note, so it names none", async () => {
+    const said = looksRight(holding(note("n1")), both, [menu], "writer", true);
+    await settle();
+    expect(sent[0]!.body.said).toEqual([{ check: "screens", picture: "menu.png", say: "looks_right", key: "k2" }]);
+    sent[0]!.answer();
+    await said;
   });
 });

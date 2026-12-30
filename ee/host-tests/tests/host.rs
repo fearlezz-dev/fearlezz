@@ -483,6 +483,22 @@ fn main() {
             said::a_looks_right_and_its_undo_in_one_ask_come_to_nothing,
         ),
         (
+            "a_looks_right_settles_only_the_notes_it_was_shown",
+            said::a_looks_right_settles_only_the_notes_it_was_shown,
+        ),
+        (
+            "a_looks_right_takes_no_picture_from_a_note_it_was_not_shown",
+            said::a_looks_right_takes_no_picture_from_a_note_it_was_not_shown,
+        ),
+        (
+            "a_looks_right_settles_ones_own_note_on_its_way_but_never_others_words_in_it",
+            said::a_looks_right_settles_ones_own_note_on_its_way_but_never_others_words_in_it,
+        ),
+        (
+            "a_looks_right_and_notes_at_once_never_meet_on_a_picture",
+            said::a_looks_right_and_notes_at_once_never_meet_on_a_picture,
+        ),
+        (
             "a_late_ask_never_undoes_what_was_said_after_it",
             said::a_late_ask_never_undoes_what_was_said_after_it,
         ),
