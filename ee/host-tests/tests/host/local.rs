@@ -154,6 +154,84 @@ pub fn a_local_run_never_touches_the_check_run_or_the_comment() {
     assert_eq!(review["state"], "ci", "{review:#}");
 }
 
+/// CI and GitHub alone say which commit a work is at, since when and what is known of merging it. On
+/// a branch without a pull request, so GitHub is never asked for its head, CI's first run of a commit
+/// brings the work there, also when a developer proved that commit locally before the push. Then the
+/// commit before is no longer accepted and this one is, and CI running the older one again never
+/// takes the work back.
+pub(crate) fn a_local_run_before_the_push_never_keeps_the_work_at_an_older_commit() {
+    let admin = sign_in("admin-code", "/");
+    let github = &world().github;
+    for (branch, local_first, n) in [("local/pushed", false, 1671), ("local/ahead", true, 1672)] {
+        let (first, pushed) = (commit(&format!("a{n}")), commit(&format!("b{n}")));
+        let work = format!("repo = 'owner/review' AND branch = '{branch}'");
+        // Dates the work and says it merges, so that what an opened run changes of both shows.
+        let known = || {
+            world().worker.sql(&format!(
+                "UPDATE works SET head_at = 1, mergeable = 1 WHERE {work}"
+            ));
+        };
+        let stands = |when: &str, head: &str, moved: bool| {
+            let rows = world().worker.query(&format!(
+                "SELECT head, head_at > 1 AS dated, mergeable IS NULL AS unknown FROM works WHERE {work}"
+            ));
+            let moved = i32::from(moved);
+            assert_eq!(
+                rows,
+                [json!({"head": head, "dated": moved, "unknown": moved})],
+                "{branch}: {when}"
+            );
+        };
+        let (mut look, files) = one_still(branch.as_bytes(), branch.as_bytes());
+        look["items"][0]["change"] = json!("same");
+        let ci = Job::push("owner/review", branch).at(&first, n);
+        let older = proven(&ci, &look, &files, &weakened());
+        github.job_ended("owner/review", n, n * 10, "proof", RUNNER, "failure");
+        observed_where(&work);
+        known();
+        if local_first {
+            let job = Job::local("owner/review", branch, &cli_token("writer")).at(&pushed, 0);
+            proven(&job, &look, &files, &json!({}));
+            stands("a local run moves nothing", &first, false);
+        }
+        ci.again().open(&["screens"]);
+        stands("CI runs the same commit again", &first, false);
+
+        let next = ci.at(&pushed, n + 1000);
+        let newer = proven(&next, &look, &files, &weakened());
+        stands("CI's first run of the push", &pushed, true);
+        github.job_ended(
+            "owner/review",
+            n + 1000,
+            n * 10 + 1,
+            "proof",
+            RUNNER,
+            "failure",
+        );
+        let answer = say(&older, "accept", Some(&admin), &[], &shown(&first));
+        assert_eq!(answer.status, 409, "{branch}: {}", answer.text());
+        assert!(
+            answer.text().contains("another commit now"),
+            "{branch}: {}",
+            answer.text()
+        );
+        assert_eq!(github.reruns("owner/review", n), [], "{branch}: no old job");
+
+        known();
+        ci.again().again().open(&["screens"]);
+        stands("CI runs the older commit again", &pushed, false);
+
+        observed_where(&work);
+        let page = live(&format!("/owner/review/work/{branch}"), &[]).json();
+        assert_eq!(page["review"]["head"], json!(pushed), "{branch}: {page:#}");
+        assert_eq!(page["review"]["to_accept"], json!(newer), "{branch}");
+        let answer = say(&newer, "accept", Some(&admin), &[], &shown(&pushed));
+        assert_eq!(answer.status, 201, "{branch}: {}", answer.text());
+        let reruns = github.reruns("owner/review", n + 1000);
+        assert_eq!(reruns.len(), 1, "{branch}: its job runs again: {reruns:?}");
+    }
+}
+
 pub fn a_note_on_a_local_run_shows_on_a_later_ci_run_of_the_work() {
     // Before any pull request: the work exists by its branch.
     let (_, local) = local_with_still("local/carry", b"carry before", b"carry after");

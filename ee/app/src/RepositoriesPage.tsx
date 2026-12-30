@@ -3,8 +3,9 @@
 // overview's to list; here one line leads there, by the overview's own count. Keys 1 and 2 jump
 // to the two sections. Someone signed out sees the landing.
 
-import { For, type JSX, Show, createComputed, createEffect, createMemo, createResource, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
+import { keepFocus } from "./focus";
 import { Fill, Ghost, GhostRows } from "./Ghost";
 import { homeOf } from "./home";
 import { Icon } from "./icons";
@@ -17,8 +18,8 @@ import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
 import type { Home, Listed, Watched } from "./proof";
 import { type Said, keepReading } from "./reading";
-import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine } from "./repositories";
-import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine, workStands } from "./repositories";
+import { Conflict, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./repositories.css";
@@ -198,19 +199,6 @@ function Section(props: { id: (typeof SECTIONS)[number]["id"]; name: string; chi
   );
 }
 
-/** Keeps the focus in a row that moves as `changed` does: moving puts the row in the page again,
- * and the browser then drops the focus. */
-function keepFocus(changed: () => unknown) {
-  let held: Element | null = null;
-  // Before the rows move, then after.
-  createComputed(on(changed, () => (held = document.activeElement)));
-  createEffect(
-    on(changed, () => {
-      if (held instanceof HTMLElement && held.isConnected && document.activeElement === document.body) held.focus({ preventScroll: true });
-    }),
-  );
-}
-
 function Lists(props: { home: Home; stale: boolean; now: number }) {
   keepFocus(() => props.home);
   const repositories = () => props.home.repositories;
@@ -294,9 +282,7 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
             <>
               <code>{m().work.branch}</code>
               <Show when={mainStands(props.watched) === "local"} fallback={<Standing listed={m()} />}>
-                <Mark level="quiet" seed={m().path}>
-                  local run
-                </Mark>
+                <LocalRun seed={m().path} />
               </Show>
             </>
           )}
@@ -311,7 +297,7 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
 function WorkRow(props: { listed: Listed; now: number }) {
   const about = createUniqueId();
   return (
-    <li class="rl-row" data-listed={props.listed.path} data-state={props.listed.standing}>
+    <li class="rl-row" data-listed={props.listed.path} data-state={workStands(props.listed)}>
       <span class="rl-what">
         <a class="rl-name" href={props.listed.path} aria-describedby={`${about}-detail ${about}-end`}>
           {props.listed.work.pull?.title || props.listed.work.branch}
@@ -321,7 +307,9 @@ function WorkRow(props: { listed: Listed; now: number }) {
       </span>
       <span class="rl-ago">{ago(props.now - props.listed.active)}</span>
       <span class="rl-end" id={`${about}-end`}>
-        <Standing listed={props.listed} />
+        <Show when={workStands(props.listed) === "local"} fallback={<Standing listed={props.listed} />}>
+          <LocalRun seed={props.listed.path} />
+        </Show>
         <Conflict listed={props.listed} />
       </span>
     </li>

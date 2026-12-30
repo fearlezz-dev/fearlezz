@@ -45,6 +45,26 @@ test("a weaker proof shows its TOML before and after, and only an admin may acce
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
 });
 
+test("a weaker proof no run may be accepted for says why, and A asks nothing", async ({ page }) => {
+  const weaker = ADMIN_FULL.weaker.map(({ run: _, ...w }) => w);
+  await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, weaker } });
+  await page.keyboard.press("6");
+  const admin = section(page);
+  await expect(admin.locator("[data-admin-accept]")).toBeDisabled();
+  await expect(admin.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  // Checking the work again is enough for a review from before it named a run, so that comes first.
+  await expect(admin.locator("[data-accept-none]")).toContainText(/run \/check all again in Admin.*a minute.* Push again only when this stays/);
+  await expect(admin.locator("[data-admin-accept] kbd")).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(admin.locator("[data-accept-confirm]")).toHaveCount(0);
+  // The palette lists the command and says why it does not run.
+  await page.keyboard.press("/");
+  await page.keyboard.type("accept");
+  const command = page.getByRole("option", { name: "/accept 137" });
+  await expect(command).toHaveAttribute("aria-disabled", "true");
+  await expect(command).toContainText("no CI run can be accepted now");
+});
+
 test("a record GitHub refused is not said to be tried again", async ({ page }) => {
   const owed = { check_runs: 0, comments: 0, tried_at: null, error: null, next_at: null, blocked: [{ kind: "comment", pull: 137, why: "GitHub answered 403" }] };
   await show(page, REPOSITORY_PATH, { ...ADMIN_STATES.full!, admin: { ...ADMIN_FULL, owed } });
@@ -53,7 +73,7 @@ test("a record GitHub refused is not said to be tried again", async ({ page }) =
   await expect(section(page).locator("[data-owed]")).not.toContainText("Fearlezz tries");
 });
 
-test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc takes it back", async ({ page }) => {
+test("A asks to confirm in place, the TOML still shown; Esc takes it back and Enter on Accept accepts", async ({ page }) => {
   await show(page, REPOSITORY_PATH, ADMIN_STATES.full!);
   await page.keyboard.press("6");
   const admin = section(page);
@@ -64,7 +84,7 @@ test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc ta
   // A, the button and /accept each only ask.
   await page.keyboard.press("a");
   const confirm = admin.locator("[data-accept-confirm]");
-  await expect(confirm).toContainText("Sure? Its proof job runs again.");
+  await expect(confirm).toContainText(`Accept 1 weaker part of ${ADMIN_FULL.weaker[0]!.head.slice(0, 7)}? Its proof job runs again.`);
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
   await stills(page, "admin/accept-confirm");
   await page.keyboard.press("Escape");
@@ -79,7 +99,7 @@ test("A asks to confirm in place, the TOML still shown; Enter accepts and Esc ta
   await expect(confirm).toBeVisible();
   expect(accepted).toBe(0);
   const asked = page.waitForRequest((r) => r.url().endsWith("/api/v2/runs/r7/accept"));
-  await page.keyboard.press("Enter");
+  await confirm.locator("[data-accept-yes]").press("Enter");
   await asked;
 });
 

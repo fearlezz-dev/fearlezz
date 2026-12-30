@@ -3,7 +3,9 @@
 // stuck, a weaker proof waits for their accept, it is ready for their merge), a title strip when something is to be fixed or
 // waits for someone else, and a hatched margin while it proves or when all is well.
 
-import { For, type JSX, Match, Show, Switch, createSignal } from "solid-js";
+import { For, type JSX, Match, Show, Switch, createComputed, createSignal, onCleanup } from "solid-js";
+import { unwrap } from "solid-js/store";
+import { AcceptQuestion } from "./AcceptQuestion";
 import { dur } from "./repository";
 import { failedOf } from "./failed";
 import { nextOf } from "./guide";
@@ -11,7 +13,8 @@ import { Button, LinkButton } from "./parts/Button";
 import { Card } from "./parts/Card";
 import { Mark } from "./parts/Mark";
 import type { Merging, Review, Run, Snapshot } from "./proof";
-import { type Looker, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
+import { whileSeen } from "./reading";
+import { type Looker, NO_ACCEPT, type Weakened, accept, canAccept, canSay, localBy, maySignIn, merge, signIn, signedIn } from "./review";
 import { short } from "./short";
 import type { Looks } from "./rounds";
 import { type Headline, conflictBeside, draftHeld, headline } from "./standing";
@@ -20,9 +23,12 @@ import { LookList, looksSaid } from "./WorkLooks";
 import { lastOf, webAddress } from "./work";
 import { list, sentence, stopped } from "./words";
 
+/** How often an open question to accept asks the host again who looks, in milliseconds. */
+const ASK_AGAIN = 20_000;
+
 type Kind = "conflict" | "running" | "accept" | "look" | "failed" | "local" | "draft" | "merge" | "calm";
 
-/** The newest finished CI run of the head `review` is of: what an accept or a merge is asked on,
+/** The newest finished CI run of the head `review` is of: what a merge is asked on,
  * since a local run proves nothing. */
 const provenRun = (runs: Run[], review: Review): Run | undefined => runs.find((r) => r.head === review.head && r.state === "done" && r.source.kind === "ci");
 
@@ -32,6 +38,10 @@ export function Now(props: {
   review: Review | undefined;
   line: Headline;
   viewer: Looker | undefined;
+  /** Asks the host again who looks; whether it said. */
+  onLookAgain: () => Promise<boolean>;
+  /** Whether what is shown is what the host says now. */
+  live: boolean;
   shared: string | undefined;
   now: number;
   onReview: () => void;
@@ -125,7 +135,7 @@ export function Now(props: {
               <Proving run={props.run} state={props.state} line={props.line} now={props.now} />
             </Match>
             <Match when={kind() === "accept"}>
-              <Accept review={props.review!} run={props.run} runs={props.state.runs} viewer={props.viewer} repository={props.state.work.repository} />
+              <Accept review={props.review!} run={props.run} runs={props.state.runs} viewer={props.viewer} onLookAgain={props.onLookAgain} live={props.live} repository={props.state.work.repository} />
             </Match>
             <Match when={kind() === "look" && canSay(props.viewer)}>
               <Card level="needs" title="Waits for you" seed="now">
@@ -415,68 +425,150 @@ function Merge(props: { merging: Merging; run: Run; line: Headline; pull: string
   );
 }
 
+/** What a question to accept is of, copied as it was shown, since what the page shows changes in
+ * place: the run, its commit and what it weakens, and all of it as one text (`proof`). */
+type Question = { run: string; shown: Weakened; proof: string };
+
 /** A weaker proof that waits for an admin's accept of its head: the accept itself for an admin,
- * and who can give it for anyone else. */
-function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; repository: string }) {
+ * and who can give it for anyone else. Its button only asks; only Accept in the question accepts,
+ * exactly what was shown when it was asked. */
+function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker | undefined; onLookAgain: () => Promise<boolean>; live: boolean; repository: string }) {
+  let card!: HTMLDivElement;
   const [error, setError] = createSignal("");
   const [sending, setSending] = createSignal(false);
-  const target = () => provenRun(props.runs, props.review);
-  const send = async () => {
+  // What was accepted here, which is not asked again while the review still says it waits.
+  const [sent, setSent] = createSignal<string>();
+  const [question, setQuestion] = createSignal<Question>();
+  const target = () => props.runs.find((r) => r.id === props.review.to_accept);
+  const proof = () => JSON.stringify([props.review.to_accept, props.review.head, props.review.weakened]);
+  const ask = () => {
     const run = target();
     if (!run) return;
+    setError("");
+    const { head, weakened } = props.review;
+    setQuestion({ run: run.id, shown: { head, weakened: structuredClone(unwrap(weakened)) }, proof: proof() });
+    card.querySelector("[data-accept-confirm]")?.lastElementChild?.scrollIntoView({ block: "nearest" });
+  };
+  // Ends the question: the focus its buttons had goes on to the card.
+  const end = () => {
+    if (document.activeElement?.closest("[data-accept-confirm]")) card.focus({ preventScroll: true });
+    setQuestion(undefined);
+  };
+  // It ends once that very proof no longer waits for this person, or the page can no longer tell,
+  // and does not come back with it. Computed, so before the page takes its buttons away: an effect
+  // comes after, when the focus is lost already.
+  createComputed(() => {
+    const q = question();
+    if (q && !(props.live && canAccept(props.viewer) && target() && !props.review.accept && proof() === q.proof)) end();
+  });
+  // The card may go away while it has the focus: that goes on to the page's title.
+  onCleanup(() => {
+    if (card.contains(document.activeElement)) document.querySelector<HTMLElement>("[data-title]")?.focus({ preventScroll: true });
+  });
+  const confirmed = async () => {
+    const q = question();
+    if (!q) return;
+    // Some browsers give a button no focus when it is clicked, so it may be nowhere already.
+    if (document.activeElement === document.body) card.focus({ preventScroll: true });
+    end();
     setSending(true);
-    setError((await accept(run.id)) ?? "");
+    const refused = await accept(q.run, q.shown);
+    if (refused) setError(refused);
+    else setSent(q.proof);
     setSending(false);
   };
+  const done = () => sent() === proof();
   const n = () => props.review.weakened.length;
   const what = () => `${n()} ${n() === 1 ? "part" : "parts"} of the proof ${n() === 1 ? "is" : "are"} weaker than on ${props.run.base}.`;
   return (
-    <Show
-      when={canAccept(props.viewer)}
-      fallback={
-        <Sheet title="Now" end="waits for an admin">
-          <p class="wk-big">{what()}</p>
-          <p class="wk-soft">An admin of {props.repository} accepts a weaker proof, or the agent puts the proof back.</p>
-          <Switch>
-            <Match when={signedIn(props.viewer)}>
-              <p class="wk-soft" data-cannot title={`Only an admin of ${props.repository} can accept a weaker proof`}>
-                Needs an admin.
-              </p>
-            </Match>
-            <Match when={maySignIn(props.viewer)}>
-              <div class="wk-act">
-                <LinkButton kind="text" href={signIn()} data-sign-in title={`Accepting needs admin rights on ${props.repository}`}>
-                  Sign in to accept
-                </LinkButton>
-              </div>
-            </Match>
-          </Switch>
-        </Sheet>
-      }
-    >
-      <Card level="needs" title="A weaker proof waits for your accept" count={<Mark level="strong">accept</Mark>} seed="now">
-        <div class="wk-in">
-          <p class="wk-big">{what()}</p>
-          <p class="wk-soft">Fearlezz can't tell if it still proves as much. Read each change below, then decide.</p>
-          <div class="wk-act">
-            <Button
-              kind="filled"
-              data-accept
-              disabled={sending() || !target()}
-              title={`Accepts exactly these weakenings of ${short(props.review.head)} and runs its proof job again`}
-              onClick={() => void send()}
+    <div class="wk-accept" data-accept-card tabindex="-1" ref={card}>
+      <Show
+        when={canAccept(props.viewer)}
+        fallback={
+          <Sheet title="Now" end="waits for an admin">
+            <p class="wk-big">{what()}</p>
+            <p class="wk-soft">An admin of {props.repository} accepts a weaker proof, or the agent puts the proof back.</p>
+            <Switch>
+              <Match when={signedIn(props.viewer)}>
+                <p class="wk-soft" data-cannot title={`Only an admin of ${props.repository} can accept a weaker proof`}>
+                  Needs an admin.
+                </p>
+              </Match>
+              <Match when={maySignIn(props.viewer)}>
+                <div class="wk-act">
+                  <LinkButton kind="text" href={signIn()} data-sign-in title={`Accepting needs admin rights on ${props.repository}`}>
+                    Sign in to accept
+                  </LinkButton>
+                </div>
+              </Match>
+            </Switch>
+          </Sheet>
+        }
+      >
+        <Card level="needs" title="A weaker proof waits for your accept" count={<Mark level="strong">accept</Mark>} seed="now">
+          <div class="wk-in">
+            <p class="wk-big">{what()}</p>
+            <p class="wk-soft">Fearlezz can't tell if it still proves as much. Read each change below, then decide.</p>
+            <Show
+              when={question()}
+              keyed
+              fallback={
+                <div class="wk-act">
+                  <Button
+                    kind="filled"
+                    data-accept
+                    disabled={sending() || done() || !target() || !props.live}
+                    title={`Asks first, then accepts exactly these weakenings of ${short(props.review.head)} and runs its proof job again`}
+                    onClick={ask}
+                  >
+                    Accept
+                  </Button>
+                </div>
+              }
             >
-              Accept
-            </Button>
+              {(q) => <Asked question={q} onLookAgain={props.onLookAgain} onAccept={() => void confirmed()} onCancel={end} />}
+            </Show>
+            <Show when={done()}>
+              <p class="wk-soft" data-accept-sent>
+                Accepted. Its proof job runs again.
+              </p>
+            </Show>
+            <Show when={!target()}>
+              <p class="wk-soft" data-accept-none>
+                {NO_ACCEPT}
+              </p>
+            </Show>
+            <Show when={error()}>
+              <p class="wk-error" role="alert">
+                {error()}
+              </p>
+            </Show>
           </div>
-          <Show when={error()}>
-            <p class="wk-error" role="alert">
-              {error()}
-            </p>
-          </Show>
-        </div>
-      </Card>
-    </Show>
+        </Card>
+      </Show>
+    </div>
+  );
+}
+
+/** The question to accept a weaker proof on its work's page, naming the commit and each weaker part
+ * as they were when it was asked. While it is open the host is asked who looks, also when they come
+ * back to the page, and it ends when the host does not say, or not in time. */
+function Asked(props: { question: Question; onLookAgain: () => Promise<boolean>; onAccept: () => void; onCancel: () => void }) {
+  let open = true;
+  onCleanup(() => (open = false));
+  const look = async () => {
+    if (!(await props.onLookAgain()) && open) props.onCancel();
+  };
+  void look();
+  whileSeen(() => void look(), () => ASK_AGAIN);
+  return (
+    <AcceptQuestion
+      class="wk-confirm"
+      shown={props.question.shown}
+      list
+      onAccept={props.onAccept}
+      onCancel={props.onCancel}
+    />
   );
 }
 

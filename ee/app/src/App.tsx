@@ -7,6 +7,7 @@
 
 import { type JSX, Match, Show, Switch, batch, createEffect, createMemo, createSignal, mergeProps, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+import { questionOpen } from "./AcceptQuestion";
 import { agoShort, span } from "./admin";
 import { failedOf } from "./failed";
 import { Failures } from "./Failures";
@@ -20,8 +21,8 @@ import { Loader } from "./parts/Loader";
 import { TitleFooter } from "./parts/TitleBlock";
 import { PictureReview, reviewDoor } from "./PicturesPanel";
 import { pageOf } from "./place";
-import type { PictureVerdict, Review, Run, Snapshot } from "./proof";
-import { type Looker, canSay, opening, standingOf, viewerOf } from "./review";
+import type { PictureVerdict, Review, Run, Snapshot, Viewer } from "./proof";
+import { LOOK_MS, type Looker, canSay, askViewer, opening, standingOf, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
 import { short } from "./short";
@@ -81,6 +82,15 @@ export function App(props: { shared?: string | undefined }) {
   });
   // Who looks, asked once the work says its repository.
   const [viewer, setViewer] = createSignal<Looker>();
+  // Each time the host is asked is counted: an answer that comes after that of a later one is old
+  // and says nothing.
+  let asks = 0;
+  let heard = 0;
+  const hear = (ask: number, found: Viewer) => {
+    if (ask < heard) return;
+    heard = ask;
+    setViewer((was) => (same(was, found) ? was : found));
+  };
   const repository = createMemo(() => work.state?.work.repository);
   // Through a share link the page only views, whoever looks: the host is not asked.
   createEffect(
@@ -88,11 +98,24 @@ export function App(props: { shared?: string | undefined }) {
       repository,
       (repo) => {
         if (props.shared) setViewer("shared");
-        else if (repo) void viewerOf(repo).then(setViewer);
+        else if (repo) {
+          const ask = ++asks;
+          void viewerOf(repo).then((found) => hear(ask, found));
+        }
       },
       { defer: false },
     ),
   );
+  // Who looks may have signed out or lost a role since: asked again before they decide something.
+  // Whether the host said it, to this or meanwhile to a later one.
+  const lookAgain = async () => {
+    const repo = repository();
+    if (!repo) return false;
+    const ask = ++asks;
+    const found = await askViewer(repo, AbortSignal.timeout(LOOK_MS));
+    if (found) hear(ask, found);
+    return !!found || heard > ask;
+  };
   createEffect(() => {
     const w = work.state?.work;
     if (w) document.title = `${w.pull?.title || w.branch} · Fearlezz`;
@@ -135,7 +158,7 @@ export function App(props: { shared?: string | undefined }) {
   };
 
   return (
-    <Frame page="repository" shared={!!props.shared} live={status() === "connecting" ? undefined : status() === "live"} keys={keys()}>
+    <Frame page="repository" shared={!!props.shared} live={status() === "connecting" ? undefined : status() === "live"} keys={keys()} esc={questionOpen() ? "cancel" : undefined}>
       <Switch>
         <Match when={status() === "gone"}>
           <div class="wk-alone" data-gone>
@@ -174,6 +197,8 @@ export function App(props: { shared?: string | undefined }) {
                             review={review()}
                             line={lineOf(state(), run, review(), viewer())}
                             viewer={viewer()}
+                            onLookAgain={lookAgain}
+                            live={status() === "live"}
                             shared={props.shared}
                             now={now()}
                             onReview={() => door.show(true, opensOn(run))}
@@ -281,7 +306,8 @@ function Head(props: { state: Snapshot; run: Run | undefined; review: Review | u
         </a>
       </Show>
       <div class="wk-title">
-        <h1 data-title>{w().pull?.title || w().branch}</h1>
+        {/* Takes the focus when the card that had it goes away. */}
+        <h1 data-title tabindex="-1">{w().pull?.title || w().branch}</h1>
         <StateMark line={line()} stuck={!!stuck()} running={props.run?.state === "running"} />
         <Show when={conflictBeside(props.state.review, w().closed)}>
           {(base) => (

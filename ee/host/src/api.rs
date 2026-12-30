@@ -89,6 +89,12 @@ pub async fn installed(req: &Request, env: &Env, config: &Config) -> Answer {
     Ok(Response::from_json(&answer)?)
 }
 
+/// Whether CI opened a run of the commit a run names (`excluded.head`) before, in the write that
+/// opens it: opening a run moves a work only to a commit CI had not run yet, so running an older one
+/// again never takes it back. A local run is the developer's word and says nothing here.
+const CI_RAN: &str = "EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head \
+     AND json_extract(source, '$.kind') = 'ci')";
+
 pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     cli::takes(&req, config)?;
     let writer = Writer::of(&req, env, config).await?;
@@ -99,6 +105,10 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
     let repository = match &writer {
         Writer::Ci(token) => {
             ci_may_open(token, &open)?;
+            // Which workflow run is newer decides whose accept counts: only GitHub says it.
+            if let Source::Ci { turn, .. } = &mut open.source {
+                turn.clone_from(&token.turn);
+            }
             token.repository.clone()
         }
         Writer::Local(person) => {
@@ -153,20 +163,20 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
             open.branch.as_str().into(),
         ])?
     } else {
-        db.prepare(
+        db.prepare(format!(
             "INSERT INTO works (id, repo, repository, branch, pull, pull_title, pull_url, head, head_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT (repo, branch) DO UPDATE SET repository = excluded.repository, \
              asked_shown = CASE WHEN works.pull IS COALESCE(excluded.pull, works.pull) THEN works.asked_shown ELSE 'null' END, \
              pull = COALESCE(excluded.pull, works.pull), pull_title = COALESCE(excluded.pull_title, works.pull_title), \
              pull_url = COALESCE(excluded.pull_url, works.pull_url), gone = NULL, \
-             head_at = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+             head_at = CASE WHEN works.head IS NOT excluded.head AND NOT {CI_RAN} \
                THEN excluded.head_at ELSE works.head_at END, \
-             mergeable = CASE WHEN works.head IS NOT excluded.head AND NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+             mergeable = CASE WHEN works.head IS NOT excluded.head AND NOT {CI_RAN} \
                THEN NULL ELSE works.mergeable END, \
-             head = CASE WHEN works.head IS NULL OR NOT EXISTS (SELECT 1 FROM runs WHERE work = works.id AND head = excluded.head) \
+             head = CASE WHEN works.head IS NULL OR NOT {CI_RAN} \
                THEN excluded.head ELSE works.head END \
              RETURNING id, repository, branch, pull, pull_title, pull_url",
-        )
+        ))
         .bind(&[
             crypto::random_id()?.into(),
             repo.as_str().into(),

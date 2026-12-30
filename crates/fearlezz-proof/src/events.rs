@@ -37,6 +37,26 @@ pub struct File {
     pub size: u64,
 }
 
+/// Which run of its workflow a workflow run is, as GitHub counts them. Running one again keeps its
+/// number, and runs of two workflows are counted apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Turn {
+    /// The workflow file with its repository (`owner/name/.github/workflows/proof.yml`), the
+    /// caller's for a reusable workflow.
+    pub workflow: String,
+    /// Its run number (`GITHUB_RUN_NUMBER`).
+    pub number: u64,
+}
+
+impl Turn {
+    /// Whether it began after `other`; none when their numbers do not say.
+    pub fn after(&self, other: &Turn) -> Option<bool> {
+        (self.workflow == other.workflow && self.number != other.number)
+            .then_some(self.number > other.number)
+    }
+}
+
 /// Where a run runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -72,6 +92,10 @@ pub enum Source {
         /// check, combines the legs' proofs, and names the plan of its attempt in `planned`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         gate: bool,
+        /// Which run of its workflow it is. The host alone writes it, from the job's signed
+        /// token, over whatever the job says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<Turn>,
     },
     /// A developer's machine, signed in to the host: unproven, and never reviewed, though a
     /// person may leave notes on its pictures.
@@ -463,6 +487,10 @@ pub struct Listed {
     /// work that passed keeps saying so beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<String>,
+    /// Whether CI failed what its open pull request holds now while its newest run is a local one,
+    /// which does not say so ([`Listed::hides_failed_ci`]). Where it stands does not say it either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ci_failed: bool,
     /// Where its head stands, as [`Listed::worded`] derives it from the stored review.
     #[serde(default)]
     pub standing: Standing,
@@ -475,6 +503,29 @@ pub struct Listed {
 }
 
 impl Listed {
+    fn newest_is_local(&self) -> bool {
+        matches!(
+            &self.latest,
+            Some(Latest {
+                source: Source::Local { .. },
+                ..
+            })
+        )
+    }
+
+    /// Whether its newest run, a local one, hides that CI failed its open pull request: `review`,
+    /// the stored one, is of exactly `head`, the newest commit the host knows of it, and failed for
+    /// more than what the change weakens, which waits for an admin instead. False when that is not
+    /// known, also for a review stored before the host kept why its proof failed.
+    pub fn hides_failed_ci(&self, head: Option<&str>, review: Option<&Review>) -> bool {
+        self.newest_is_local()
+            && self.work.pull.is_some()
+            && !self.work.closed
+            && review.is_some_and(|r| {
+                head == Some(r.head.as_str()) && r.state == ReviewState::Failed && r.broken
+            })
+    }
+
     /// The listed work with where it stands and what waits on it. What waits comes from its
     /// counts: pictures without a verdict, open notes, and a weakening for an admin. Where it
     /// stands is, as on the work's own page, its newest run while that runs, stops or fails,
@@ -499,14 +550,7 @@ impl Listed {
         if self.weakened {
             waits.push("a weakening to accept".to_owned());
         }
-        let local = matches!(
-            &self.latest,
-            Some(Latest {
-                source: Source::Local { .. },
-                ..
-            })
-        );
-        let reviewed = review.filter(|_| !local);
+        let reviewed = review.filter(|_| !self.newest_is_local());
         // A word other than the standing's own, where the review says more.
         let mut said = None;
         // In the work page's order (`ee/app/src/standing.ts`): its newest run while it runs,

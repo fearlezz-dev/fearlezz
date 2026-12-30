@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Listed, ListedStanding, Waiting, Watched } from "./proof";
-import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine } from "./repositories";
+import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine, workStands } from "./repositories";
 
 const listed = (standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
   work: { repository: "owner/site", branch: "feat/one", pull: { number: 1, title: "feat: one" } },
@@ -87,8 +87,41 @@ describe("the repositories page", () => {
   test("a work says its repository, what waits on it and that a local run is unproven", () => {
     expect(detailOf(listed("waits", { waits: ["5 pictures to look at", "1 open note"] }))).toBe("owner/site · 5 pictures to look at, 1 open note");
     const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 2 } as NonNullable<Listed["latest"]>;
-    expect(detailOf(listed("failed", { latest: local }))).toBe("owner/site · local run, not reviewed");
+    expect(detailOf(listed("passed", { latest: { ...local, failed: 0 } }))).toBe("owner/site · local run, not reviewed");
     const running = { ...local, source: { kind: "ci" }, state: "running", failed: 1 } as unknown as NonNullable<Listed["latest"]>;
-    expect(detailOf(listed("running", { latest: running }))).toBe("owner/site · 1 failed so far");
+    expect(detailOf(listed("running", { latest: running }))).toBe("owner/site · 1\u00a0failed so far");
+  });
+
+  // The number and its word are joined by a space no line breaks at, so a narrow row keeps them together.
+  test("a local run of a work is no pass or failure of it, and its line keeps what went wrong", () => {
+    const latest = (state: string, failed: number) => ({ head: "a", source: { kind: "local", login: "mara" }, state, failed }) as NonNullable<Listed["latest"]>;
+    const went = [
+      ["passed", "passed", latest("done", 0), ""],
+      ["failed", "failed", latest("done", 2), " · 2\u00a0failed"],
+      ["running", "running", latest("running", 0), " · running"],
+      ["running", "running", latest("running", 1), " · running · 1\u00a0failed so far"],
+      ["cancelled", "stopped", latest("cancelled", 0), " · stopped"],
+      ["cancelled", "stopped", latest("cancelled", 1), " · stopped · 1\u00a0failed so far"],
+    ] as const;
+    for (const [standing, word, latest, said] of went) {
+      const work = listed(standing, { latest, word });
+      expect(workStands(work)).toBe("local");
+      expect(detailOf(work)).toBe(`owner/site · local run, not reviewed${said}`);
+    }
+  });
+
+  test("a local run hides neither that a person is waited for nor a conflict, and CI's run stands as it went", () => {
+    const local = { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 0 } as NonNullable<Listed["latest"]>;
+    const waits = listed("waits", { latest: local, waits: ["1 open note"] });
+    expect(workStands(waits)).toBe("waits");
+    expect(detailOf(waits)).toBe("owner/site · 1 open note · local run, not reviewed");
+    expect(workStands(listed("conflict", { latest: local }))).toBe("conflict");
+    expect(detailOf(listed("conflict", { latest: { ...local, failed: 2 } }))).toBe("owner/site · local run, not reviewed · 2\u00a0failed");
+    // A conflict stands before how the run goes, so the line says that it has not ended.
+    expect(detailOf(listed("conflict", { latest: { ...local, state: "running", failed: 1 } }))).toBe("owner/site · local run, not reviewed · running · 1\u00a0failed so far");
+    expect(detailOf(listed("conflict", { latest: { ...local, state: "cancelled" } }))).toBe("owner/site · local run, not reviewed · stopped");
+    const ci = { ...local, source: { kind: "ci" } } as unknown as NonNullable<Listed["latest"]>;
+    for (const standing of ["passed", "failed", "running", "waits", "cancelled", "conflict"] as const) expect(workStands(listed(standing, { latest: ci }))).toBe(standing);
+    expect(workStands(listed("none"))).toBe("none");
   });
 });

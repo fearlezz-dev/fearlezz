@@ -160,7 +160,7 @@ impl Statement {
         db.prepare(&self.sql).bind(&binds)
     }
 
-    /// Whether this query answers a row.
+    /// Whether this statement answers a row: a query, or a write with `RETURNING`, which it runs.
     pub(crate) async fn answers(&self, db: &D1Database) -> worker::Result<bool> {
         let rows = self.prepare(db)?.raw::<Value>().await?;
         Ok(!rows.is_empty())

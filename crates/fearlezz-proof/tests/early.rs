@@ -94,6 +94,7 @@ fn ci(id: &str, leg: Option<&str>, key: &str) -> (Run, Option<Proof>) {
                 .unwrap_or_default(),
             workflow: None,
             gate: false,
+            turn: None,
         },
         state: RunState::Done,
         opened: 1.0,

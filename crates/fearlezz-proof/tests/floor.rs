@@ -1,6 +1,6 @@
 //! How a weakening reads and writes, and how an accept matches it.
 
-use fearlezz_proof::floor::{Part, Weakening};
+use fearlezz_proof::floor::{self, Part, Weakening};
 use fearlezz_proof::review::Accept;
 
 fn command() -> Weakening {
@@ -68,6 +68,28 @@ fn an_accept_covers_the_weakenings_the_host_kept_as_they_were_sent() {
     // The config as TOML is how a reader sees the part, not what an admin accepts, so a run
     // that renders it otherwise is still covered.
     assert!(accept.covers("abc", &[other]));
+}
+
+#[test]
+fn weakenings_are_the_same_in_any_order_and_only_with_the_same_config() {
+    let gone = Weakening {
+        part: Part::Setting("no_proof".into()),
+        hows: vec!["it is gone".into()],
+        was: None,
+        now: None,
+    };
+    let w = command();
+    assert!(floor::same(
+        &[w.clone(), gone.clone()],
+        &[gone.clone(), w.clone()]
+    ));
+    assert!(!floor::same(&[w.clone(), gone], std::slice::from_ref(&w)));
+    assert!(!floor::same(&[], std::slice::from_ref(&w)));
+    let other = Weakening {
+        now: Some("[check.tests]\nrun = \"echo\"\n".into()),
+        ..w.clone()
+    };
+    assert!(!floor::same(&[w], &[other]));
 }
 
 #[test]

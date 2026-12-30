@@ -53,11 +53,14 @@ export function typing(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null;
 }
 
+/** Whether a dialog lies over the page, which then has its keys. */
+export const dialogOpen = () => document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
+
 /** Whether something holds the page that Esc must not leave: a dialog or the browser's full
  * screen, which Esc closes first, or words a person wrote and has not sent yet. */
 function covered(): boolean {
   const unsent = [...document.querySelectorAll("textarea")].some((t) => t.value.trim() !== "");
-  return open() || unsent || document.fullscreenElement !== null || document.querySelector('dialog[open], [role="dialog"]:not([hidden])') !== null;
+  return open() || unsent || document.fullscreenElement !== null || dialogOpen();
 }
 
 /** A quiet pencil frame: it sets the palette and its field apart from what is behind them,

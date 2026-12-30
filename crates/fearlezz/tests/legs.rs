@@ -1524,6 +1524,7 @@ fn on_the_host(id: &str, nth: u64, bundle: &std::path::Path) -> (Run, Option<Pro
             planned: Vec::new(),
             workflow: None,
             gate: false,
+            turn: None,
         },
         state: RunState::Done,
         opened: 1.0,

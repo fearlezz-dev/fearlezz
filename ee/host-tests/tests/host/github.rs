@@ -380,6 +380,8 @@ impl FakeGitHub {
                     // Showcase pictures: public with an admin who accepts weakenings, private with the
                     // app so they are served all the same, and private without it so they are not.
                     ("owner/showcase".to_owned(), reviewed(false, 13)),
+                    // Whose default branch only the test of an accepted weakening pushes to.
+                    ("owner/accepted-showcase".to_owned(), reviewed(false, 59)),
                     ("owner/unseen".to_owned(), repo(true, Some(14), &[])),
                     // Whose releases the tests of them read, which no other test touches.
                     ("owner/releases".to_owned(), reviewed(true, 50)),

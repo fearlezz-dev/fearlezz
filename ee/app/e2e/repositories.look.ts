@@ -96,6 +96,61 @@ test("a local run of a default branch says only that, passed or failed, where CI
   await stills(page, "repositories/local-run");
 });
 
+test("a local run of the person's own work says only that, and keeps what failed and what waits", async ({ page }) => {
+  const home = HOME_STATES.waits!.home as Home;
+  const work = home.mine.find((w) => w.latest?.source.kind === "local")!;
+  const mine = (n: number, more: Partial<typeof work>) => ({ ...work, path: `${work.path}-${n}`, work: { ...work.work, branch: `${work.work.branch}-${n}` }, ...more });
+  const latest = work.latest!;
+  const ci = { ...latest, source: home.repositories[0]!.main!.latest!.source, failed: 0 };
+  const failed = mine(1, {});
+  const passed = mine(2, { standing: "passed", word: "passed", latest: { ...latest, failed: 0 } });
+  const waits = mine(3, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, failed: 0 } });
+  const proven = mine(4, { standing: "passed", word: "passed", latest: ci });
+  const at = (w: typeof work) => page.locator(`[data-listed="${w.path}"]`);
+
+  await show(page, LIST, { home: { ...home, mine: [failed, passed, waits, proven] } });
+  for (const w of [failed, passed]) {
+    await expect(at(w).locator(".bp-mark")).toHaveText("local run");
+    await expect(at(w).locator(".bp-mark")).toHaveClass(/bp-mark-quiet/);
+    await expect(at(w)).toHaveAttribute("data-state", "local");
+    await expect(at(w)).toContainText("local run, not reviewed");
+    await expect(at(w)).not.toContainText("passed");
+  }
+  await expect(at(failed)).toContainText("2 failed");
+  // On one line at every width the row may have, so also where a line would break between them.
+  const lines = await at(failed).locator(".rl-detail").evaluate((e: HTMLElement) => {
+    const text = e.firstChild!;
+    const start = text.textContent!.search(/2\sfailed/);
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + "2 failed".length);
+    let most = 0;
+    for (let width = 80; width <= 400; width += 4) {
+      e.style.width = `${width}px`;
+      most = Math.max(most, new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size);
+    }
+    e.style.width = "";
+    return most;
+  });
+  expect(lines).toBe(1);
+  await expect(at(failed).getByRole("link")).toHaveAccessibleDescription(/2\sfailed local run$/);
+  await expect(at(waits).locator(".bp-mark")).toHaveText("waits for a person");
+  await expect(at(waits)).toContainText("1 open note · local run, not reviewed");
+  await expect(at(proven).locator(".bp-mark")).toHaveText("passed");
+  await expect(at(proven).locator(".bp-mark")).toHaveClass(/bp-mark-strong is-ok/);
+  await stills(page, "repositories/local-work");
+  // Whole in its row on a short and narrow phone too, clear of its words.
+  for (const [width, height] of [[360, 568], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const w of [failed, passed, waits, proven]) {
+      const [row, said, what] = [(await at(w).boundingBox())!, (await at(w).locator(".bp-mark").boundingBox())!, (await at(w).locator(".rl-what").boundingBox())!];
+      expect(said.x).toBeGreaterThanOrEqual(row.x);
+      expect(said.x + said.width).toBeLessThanOrEqual(row.x + row.width);
+      expect(said.x >= what.x + what.width || said.y >= what.y + what.height || said.y + said.height <= what.y, `${w.word} beside its words at ${width}`).toBe(true);
+    }
+  }
+});
+
 test("the page is read again when a person returns to it, and keeps the focus", async ({ page }) => {
   await show(page, LIST, HOME_STATES.waits!);
   const link = row(page, REPOSITORY).getByRole("link");

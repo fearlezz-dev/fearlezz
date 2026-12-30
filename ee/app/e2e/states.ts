@@ -867,7 +867,7 @@ export const WORK: Record<string, { path?: string; world: World }> = {
       live: live(
         snapshot([run("r2", HEAD, "done", allPassed())], {
           review: {
-            ...review("failed", "", { weakened: WEAKENED }),
+            ...review("failed", "", { weakened: WEAKENED, to_accept: "r2" }),
             title: {
               read: "The proof of 8f3c2a1 failed: what it weakens waits for an admin's accept",
               write: "The proof of 8f3c2a1 failed: what it weakens waits for an admin's accept",

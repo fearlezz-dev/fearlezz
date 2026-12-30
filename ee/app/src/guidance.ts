@@ -5,7 +5,7 @@
 
 import type { Admin, AdminRead } from "./admin";
 import type { Listed } from "./proof";
-import { type Works, type SectionId, conflictOf, isLocal, sections } from "./repository";
+import { type Works, type SectionId, conflictOf, isLocal, openWork, sections, wordOf } from "./repository";
 
 /** Where a step leads: another page, or a section of this one. */
 type Way = { path: string } | { section: SectionId };
@@ -33,21 +33,30 @@ function needsAction(listed: Listed): boolean {
 }
 
 /** Why a work needs action and what to do: look at what waits on it, or see what stopped it.
- * What stopped it comes before what also waits, since a look alone does not move it on. */
+ * What stopped it comes before what also waits, since a look alone does not move it on; a local
+ * run that did is said to be one, since it proves nothing. Where something else asks, a newest run that
+ * is local is said beside it. How CI went is said there only when the host says it failed
+ * (`ci_failed`); else the listing does not hold it. Neither is beside a conflict no CI ran for,
+ * where there is no word of CI's to miss. */
 function ask(listed: Listed): { detail: string; act: string } {
   const base = conflictOf(listed);
   const conflict = base ? [`conflicts with ${base}`] : [];
+  const local = isLocal(listed) ? ["newest run is local"] : [];
+  const failed = listed.ci_failed ? ["CI failed"] : [];
   switch (listed.standing) {
     case "waits":
-      return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict].join(", "), act: "Review it" };
+      return { detail: [...(listed.waits.length > 0 ? listed.waits : [listed.word]), ...conflict, ...local, ...failed].join(", "), act: "Review it" };
     case "failed":
     case "cancelled":
+      return { detail: [wordOf(listed), ...failed, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "conflict":
       return { detail: [listed.word, ...conflict, ...listed.waits].join(", "), act: "See why" };
     case "running":
     case "passed":
-    case "none":
-      return besides(listed);
+    case "none": {
+      const { detail, act } = besides(listed);
+      return { detail: [detail, ...local, ...failed].join(", "), act };
+    }
   }
 }
 
@@ -78,11 +87,11 @@ function held(admin: Admin, said: Set<string>): string {
 /** What needs action in the repository, the most pressing first; `admin` is what the host told
  * the person of its admin section, if it did. */
 export function guidance(state: Works, admin: Admin | undefined): Step[] {
-  const { main, groups } = sections(state);
+  const { main } = sections(state);
   const steps: Step[] = [];
   const asks = main && branchAsks(main);
   if (asks) steps.push({ kind: "branch", name: main.work.branch, ...asks, path: main.path });
-  const [first, ...more] = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter(needsAction));
+  const [first, ...more] = openWork(state).filter(needsAction);
   if (first) {
     const pull = first.work.pull;
     steps.push({ kind: "change", name: pull?.title || first.work.branch, ...(pull ? { number: pull.number } : {}), ...ask(first), path: first.path });
@@ -95,27 +104,47 @@ export function guidance(state: Works, admin: Admin | undefined): Step[] {
 }
 
 const LOST = "What waits in Admin could not be loaded.";
+const MORE = "More may be open than fit here.";
+
+/** That CI failed on open pull requests whose newest run is a local one, but for the first change
+ * that needs action, which says so itself (`ask`). It is no step and in no count of its own, but
+ * nothing is all well beside it. */
+export function failedInCi(state: Works): string | undefined {
+  const open = openWork(state);
+  const failed = open.filter((w) => w.ci_failed);
+  const first = open.find(needsAction);
+  const also = first !== undefined && failed.includes(first);
+  const n = failed.length - (also ? 1 : 0);
+  if (n === 0) return undefined;
+  const [said, other] = also ? ["CI also failed on", "other "] : ["CI failed on", ""];
+  return n === 1 ? `${said} 1 ${other}open pull request whose newest run is a local one.` : `${said} ${n} ${other}open pull requests whose newest runs are local ones.`;
+}
 
 /** What the listing does not say of CI: it says how a work's newest run went, so behind a local
  * one it no longer says whether the default branch or an open pull request passes there. One that
- * needs action is among the steps already, and CI runs for no branch without a pull request. */
+ * needs action is among the steps already, one CI is known to have failed is in `failedInCi`, and
+ * a branch without a pull request is not told of here. */
 export function unknownInCi(state: Works): string | undefined {
-  const { main, groups } = sections(state);
-  const hidden = groups.filter((g) => g.kind !== "closed").flatMap((g) => g.works.filter((w) => w.work.pull && isLocal(w) && !needsAction(w))).length;
+  const { main } = sections(state);
+  const open = openWork(state);
+  const hidden = open.filter((w) => w.work.pull && isLocal(w) && !w.ci_failed && !needsAction(w)).length;
+  const other = open.some((w) => w.ci_failed) ? "other " : "";
   const said = [
     main && isLocal(main) && `The newest run of ${main.work.branch} is a local one, so whether it passes in CI is not known here.`,
-    hidden === 1 && "The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.",
-    hidden > 1 && `The newest runs of ${hidden} open pull requests are local ones, so whether they pass in CI is not known here.`,
+    hidden === 1 && `The newest run of 1 ${other}open pull request is a local one, so whether it passes in CI is not known here.`,
+    hidden > 1 && `The newest runs of ${hidden} ${other}open pull requests are local ones, so whether they pass in CI is not known here.`,
   ];
   return said.filter(Boolean).join(" ") || undefined;
 }
 
 /** What the page says when no step is left: all is well only as far as it knows now, from its
  * connection (`live`), from what it read of Admin, from a listing that is not `cut`, and from what
- * local runs hide of CI (`unknown`, see `unknownInCi`). */
-export function calmLine(live: boolean, admin: AdminRead, cut = false, unknown?: string): string {
+ * local runs hide of CI (`unknown`, see `unknownInCi`). A failure of CI it does know of (`failed`,
+ * see `failedInCi`) is said in place of all being well. */
+export function calmLine(live: boolean, admin: AdminRead, cut = false, unknown?: string, failed?: string): string {
   if (!live) return "Not connected now, so this may not be all.";
-  const listed = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
+  const well = cut ? "No change listed here needs action, but more may be open than fit here." : "No change needs action.";
+  const listed = failed ? [failed, cut && MORE].filter(Boolean).join(" ") : well;
   const calm = unknown ? `${listed} ${unknown}` : listed;
   const lost = `${calm} ${LOST}`;
   switch (admin.kind) {
@@ -132,11 +161,12 @@ export function calmLine(live: boolean, admin: AdminRead, cut = false, unknown?:
 }
 
 /** What the page says below its steps when they may not be all: the listing is `cut`, local
- * runs hide what CI says (`unknown`, see `unknownInCi`), or what waits in Admin could not be
+ * runs hide that CI failed (`failed`, see `failedInCi`) or what it says (`unknown`, see
+ * `unknownInCi`), or what waits in Admin could not be
  * read, or only of some changes. Nothing when they are. */
-export function partLine(admin: AdminRead, cut = false, unknown?: string): string | undefined {
+export function partLine(admin: AdminRead, cut = false, unknown?: string, failed?: string): string | undefined {
   const lost = admin.kind === "failed" || (admin.kind === "admin" && admin.old);
   const some = admin.kind === "admin" && admin.admin.swept.cut;
-  const said = [cut && "More may be open than fit here.", unknown, lost ? LOST : some && "Admin looks only at the most active changes."];
+  const said = [cut && MORE, failed, unknown, lost ? LOST : some && "Admin looks only at the most active changes."];
   return said.filter(Boolean).join(" ") || undefined;
 }

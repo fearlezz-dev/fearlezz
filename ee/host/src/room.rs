@@ -245,9 +245,12 @@ async fn sees(
     }
 }
 
-/// A write a work's room runs only when `only`, a query, answers a row there, asked once every
-/// write before it is in. It has a path of its own, so a room of a version that does not know the
-/// condition refuses it rather than write without it.
+/// A write a work's room runs only when `only`, a statement, answers a row there, run once every
+/// write before it is in. A query is enough for what only the room writes. The commit a work is at is
+/// not: a CI run that opens moves it outside the room (`api::open`), also between the query and the
+/// write, so what depends on it is best written by `only` itself, `RETURNING` a row. It has a path of
+/// its own, so a room of a version that does not know the condition refuses it rather than write
+/// without it.
 #[derive(Serialize, Deserialize)]
 struct Conditional<W> {
     write: W,
@@ -265,7 +268,8 @@ pub async fn write(env: &Env, work: &str, write: &work::Write) -> Result<()> {
 
 /// Runs `write` on work `work` in its room as [`write`] does, but only when `only` answers a row
 /// there: what was read before the write was sent may no longer hold once the writes before it are
-/// in. Whether it did; nothing is written, and no page hears of it, when it did not.
+/// in. Whether it did; nothing of `write` is written, and no page hears of it, when it did not.
+/// `only` runs by itself before `write`, so what it wrote stays when `write` then fails.
 pub(crate) async fn write_if(
     env: &Env,
     work: &str,

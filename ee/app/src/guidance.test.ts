@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Admin } from "./admin";
-import { calmLine, guidance, partLine, unknownInCi } from "./guidance";
+import { calmLine, failedInCi, guidance, partLine, unknownInCi } from "./guidance";
 import type { Listed, ListedStanding } from "./proof";
 
 const listed = (branch: string, standing: ListedStanding, more: Partial<Listed> = {}): Listed => ({
@@ -88,7 +88,31 @@ describe("what a repository's page says needs action", () => {
       expect(guidance(works(main(standing, ci)), undefined)).toMatchObject([{ kind: "branch", name: "main" }]);
     }
     // A change is not a default branch: its own local run still says what stopped it.
-    expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red" }]);
+    expect(guidance(works(main("failed", local), listed("red", "failed", local)), undefined)).toMatchObject([{ kind: "change", name: "feat: red", detail: "local run failed" }]);
+  });
+
+  test("a local run that stopped a change is said to be one, and CI's is not", () => {
+    const by = (kind: string) => ({ latest: { head: "a", source: { kind, login: "mara" }, state: "done", failed: 2 } as unknown as NonNullable<Listed["latest"]> });
+    const detail = (work: Listed) => guidance(works(work), undefined)[0]?.detail;
+    expect(detail(listed("red", "failed", by("local")))).toBe("local run failed");
+    expect(detail(listed("red", "failed", { ...by("local"), conflict: "main", waits: ["1 open note"] }))).toBe("local run failed, conflicts with main, 1 open note");
+    expect(detail(listed("red", "cancelled", { ...by("local"), word: "stopped" }))).toBe("local run stopped");
+    expect(detail(listed("red", "failed", by("ci")))).toBe("failed");
+    expect(detail(listed("red", "cancelled", { ...by("ci"), word: "stopped" }))).toBe("stopped");
+    // A conflict is GitHub's word, also when the newest run is a local one.
+    expect(detail(listed("red", "conflict", { ...by("local"), word: "merge conflict with main" }))).toBe("merge conflict with main");
+  });
+
+  test("a change that asks for something else says that its newest run is a local one, and nothing of CI when the host does not say", () => {
+    const by = (head: string, kind: string) => ({ latest: { head, source: { kind, login: "mara" }, state: "done", failed: 0 } as unknown as NonNullable<Listed["latest"]> });
+    const detail = (work: Listed) => guidance(works(work), undefined)[0]?.detail;
+    const waits = ["1 open note"];
+    // Without `ci_failed`, as from an older host or one that does not know of a failure, of this head or an older one.
+    for (const head of ["a", "older"]) expect(detail(listed("look", "waits", { ...by(head, "local"), waits }))).toBe("1 open note, newest run is local");
+    expect(detail(listed("look", "waits", { ...by("a", "local"), waits, conflict: "main" }))).toBe("1 open note, conflicts with main, newest run is local");
+    expect(detail(listed("clash", "passed", { ...by("a", "local"), conflict: "main" }))).toBe("conflicts with main, newest run is local");
+    expect(detail(listed("look", "waits", { ...by("a", "ci"), waits }))).toBe("1 open note");
+    expect(detail(listed("clash", "passed", { ...by("a", "ci"), conflict: "main" }))).toBe("conflicts with main");
   });
 
   test("what waits on the default branch still asks after a local run, which moves no review and itself says nothing", () => {
@@ -112,7 +136,7 @@ describe("what a repository's page says needs action", () => {
     const waits = ["a weakening to accept"];
     const local = by({ kind: "local", login: "mara" });
     expect(guidance(works(listed("weaker", "running", { ...local, weakened: true, waits })), undefined)).toEqual([
-      { kind: "change", name: "feat: weaker", number: 7, detail: "a weakening to accept", act: "Review it", path: "/owner/site/weaker" },
+      { kind: "change", name: "feat: weaker", number: 7, detail: "a weakening to accept, newest run is local", act: "Review it", path: "/owner/site/weaker" },
     ]);
     expect(guidance(works(listed("clean", "running", local)), undefined)).toEqual([]);
     // CI is making the proof anew: what waits is known once it is there.
@@ -198,6 +222,62 @@ describe("what a repository's page says needs action", () => {
     expect(unknownInCi(works(listed("a", "failed", local)))).toBeUndefined();
     expect(unknownInCi(works(listed("a", "passed", { ...local, work: { ...work, closed: true } })))).toBeUndefined();
     expect(unknownInCi(works(listed("a", "passed", { ...local, work: { repository: work.repository, branch: "a" } })))).toBeUndefined();
+  });
+
+  test("a CI failure behind a newer local run is said, apart from what is not known, and never twice", () => {
+    const known = { kind: "admin", admin: admin() } as const;
+    const local = { latest: { head: "a", source: { kind: "local", login: "mara" }, state: "done", failed: 0 } as NonNullable<Listed["latest"]> };
+    const red = { ...local, ci_failed: true };
+    const one = "CI failed on 1 open pull request whose newest run is a local one.";
+    const says = (...rows: Listed[]) => [failedInCi(works(...rows)), unknownInCi(works(...rows))];
+
+    expect(says(listed("a", "passed", red))).toEqual([one, undefined]);
+    expect(says(listed("a", "running", red))).toEqual([one, undefined]);
+    expect(says(listed("a", "passed", red), listed("b", "passed", red))).toEqual(["CI failed on 2 open pull requests whose newest runs are local ones.", undefined]);
+    // One where it failed, others where that is not known.
+    expect(says(listed("a", "passed", red), listed("b", "passed", local))).toEqual([one, "The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here."]);
+    expect(says(listed("a", "passed", red), listed("b", "passed", local), listed("c", "running", local))[1]).toBe(
+      "The newest runs of 2 other open pull requests are local ones, so whether they pass in CI is not known here.",
+    );
+    // An older host does not say it, so it is not known, as ever.
+    expect(says(listed("a", "passed", local))).toEqual([undefined, "The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here."]);
+
+    // It is no step and in no count, yet the page never says that nothing needs action beside it.
+    expect(guidance(works(listed("a", "passed", red)), undefined)).toEqual([]);
+    expect(calmLine(true, known, false, undefined, one)).toBe(one);
+    expect(calmLine(true, { kind: "loading" }, true, "Not known.", one)).toBe(`${one} More may be open than fit here. Not known. Admin is still loading.`);
+    expect(calmLine(false, known, false, undefined, one)).toBe("Not connected now, so this may not be all.");
+    expect(partLine(known, true, "Not known.", one)).toBe(`More may be open than fit here. ${one} Not known.`);
+
+    // One that needs action already says it there, and only there.
+    const step = (standing: ListedStanding, more: Partial<Listed>) => {
+      const rows = [listed("a", standing, { ...red, ...more })];
+      expect(says(...rows)).toEqual([undefined, undefined]);
+      const steps = guidance(works(...rows), undefined);
+      expect(steps.length).toBe(1);
+      return [steps[0]!.detail, steps[0]!.act];
+    };
+    expect(step("waits", { waits: ["1 open note"] })).toEqual(["1 open note, newest run is local, CI failed", "Review it"]);
+    expect(step("waits", { waits: ["a weakening to accept"], conflict: "main" })).toEqual(["a weakening to accept, conflicts with main, newest run is local, CI failed", "Review it"]);
+    expect(step("passed", { conflict: "main" })).toEqual(["conflicts with main, newest run is local, CI failed", "See why"]);
+    expect(step("failed", { word: "failed", waits: ["1 open note"] })).toEqual(["local run failed, CI failed, 1 open note", "See why"]);
+    expect(step("cancelled", { word: "stopped" })).toEqual(["local run stopped, CI failed", "See why"]);
+    // The rows behind "more" say it in Open work; the count stays what it was.
+    const more = guidance(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)), undefined);
+    expect(more.map((s) => s.name)).toEqual(["feat: a", "1 more change needs action"]);
+    // Beside a first change that says so itself, the others are said to be others, also those that
+    // only "more" counts.
+    const two = "CI also failed on 2 other open pull requests whose newest runs are local ones.";
+    expect(failedInCi(works(listed("a", "failed", red), listed("b", "failed", red), listed("c", "passed", red)))).toBe(two);
+    // The one not known is another than the first change, whose failure is known.
+    expect(says(listed("a", "failed", red), listed("c", "passed", local))).toEqual([undefined, "The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here."]);
+    // The first change says nothing of CI: every one that failed there is counted, none as other.
+    const waits = listed("a", "waits", { ...local, waits: ["1 open note"] });
+    expect(says(waits, listed("b", "failed", red))).toEqual([one, undefined]);
+    expect(says(waits, listed("b", "failed", red), listed("c", "passed", red))).toEqual(["CI failed on 2 open pull requests whose newest runs are local ones.", undefined]);
+    expect(says(waits, listed("b", "failed", red), listed("c", "passed", local))[1]).toBe("The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.");
+    expect(failedInCi(works(listed("a", "failed", red), listed("b", "passed", red), listed("c", "passed", red)))).toBe(two);
+    expect(failedInCi(works(listed("a", "failed", local), listed("b", "passed", red)))).toBe(one);
   });
 
   test("beside steps it says what they may leave out, and nothing when they are all", () => {

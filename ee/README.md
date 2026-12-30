@@ -213,21 +213,49 @@ stands, then what needs action and six sections stacked in its one scrolling reg
 - **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
   default branch when it failed, stopped, conflicts or waits for a person (after a local
   run only for its conflict and what waited before it, since that moves no review; beside the name it says only
-  that it is one, as `/repositories` does), the first open change that needs something with what it asks (also while a local run of
-  it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
+  that it is one, as `/repositories` does), the first open change that needs something with what it asks (a local run
+  that failed or stopped is said to be one; also while a local run of it goes, which moves no
+  review; while its newest run is CI's and still going, what waits is known once
   that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
   review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
   more works may be open than are listed, that whether the default branch or an open pull request
   that asks nothing passes in CI is not known while its newest run is a local one, or that what
-  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
-  says when they may not be all: the same of open works and of local runs, or Admin could not be
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works).
+  When it knows that CI failed on open pull requests whose newest run is a local one
+  (`ci_failed`), it says on how many, but for the first change, which says so itself, and never that no
+  change needs action; that makes none a step or part of another count. Below the steps one line
+  says when they may not be all: the same of open works, of CI and of local runs, or Admin could not be
   loaded or looks only at some. Admin is read again every
-  minute while the page is seen, and when the person comes back to it, but not while a weaker
-  proof is being confirmed, nor once a read somebody asked for failed, until Try again.
+  minute while the page is seen, and when the person comes back to it, but not once a read
+  somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
+  the proof shown when it was asked (its run, commit and weakenings) and names that commit: it ends
+  when Admin read again shows another, says the person is no longer an admin or cannot be read, and
+  when the page's live connection drops, so Enter never accepts one nobody was asked about, and the
+  accept says what was shown, which the host checks. Until Admin is read again, or the connection is
+  back, nothing is asked (the button, A and `/accept` are off, which says why), and the question does
+  not come back by itself. It opens with the focus on Cancel. Enter presses
+  the button or link that has the focus, so only on Accept itself does it accept; with the focus
+  nowhere, or held, also beside another key, it answers nothing, nor does the second click of a double click. Space presses a
+  button of the question as it comes up, and only the one it went down on: held while the focus goes
+  from Cancel to Accept, by a key or the mouse, it accepts nothing. Accept shares no
+  column with the button that asked, so a second click or tap there never finds it, however late it
+  comes, and the second click of a double click on an answer opens no work. A button of the question
+  keeps the focus when its row moves, and once the question ends the focus goes on to the section.
+  The page of a work asks the same way (`AcceptQuestion.tsx`), naming the commit and each weaker
+  part as they were shown, and ends when its live connection drops. There it also ends when another
+  accept was given, and the host is asked who looks as the question opens, every 20 seconds and when
+  the person comes back to the page (the repository page hears of a lost role as it reads Admin
+  again). An answer that comes after that of a later ask says nothing, and one that takes longer than
+  10 seconds counts as none, which ends the question. Reading Admin again gives the host 30 seconds, since
+  it waits up to 10 for each thing it asks GitHub; the first read of either has no such limit. And once accepted it is not asked
+  again while that proof is still shown.
   A local run on a branch without a pull request, or on the default branch while its name is not
-  known, still hides a failure CI had there without a word of it.
+  known, still hides a failure CI had there without a word of it. On a pull request that asks for
+  something, both this and Open work say that the newest run is a local one, and "CI failed" beside
+  it when the host knows it did. A merge conflict no CI ran for says only that, since there
+  is no word of CI's to miss. The work's own page has the CI run among its runs.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -245,7 +273,15 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   reads "merge conflict with `<base>`" (`events::Standing::Conflict`) until a push. A head CI did
   prove keeps its word, and says "conflicts with `<base>`" beside it (the base in `conflict`, for
   both), among the failing ones unless it waits for a person. A work whose newest run is a local run (unproven, with who ran it),
-  which never moves the review, or one with no review yet, stands where its newest run does. The
+  which never moves the review, or one with no review yet, stands where its newest run does; the row of
+  one whose local run passed is marked only "local run", never passed, or beside what waits for a
+  person, and how another went is said to be a local run's ("local run failed", "local run stopped",
+  "runs locally"). "CI failed" stands beside it when CI failed the pull request's newest head,
+  before that run opened or since: the host sets `ci_failed` (`Listed::hides_failed_ci`) only
+  while the pull request is open and the stored review is of exactly its newest head, `failed`,
+  and for more than what the change weakens (`Review::broken`). It moves the row nowhere and is
+  in no count, and ends when CI runs again or a push comes. Without it (also from an older host, or
+  a review stored before `broken`) whether CI passes is not known. `/repositories` does not show it. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
@@ -362,7 +398,9 @@ shown before, and the page does not say so.
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own
-open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
+open work; keys 1 and 2 jump between them. A newest run that is a local one is marked only as that,
+never as passed or failed, and the line under a work's title keeps what failed in it; that a work
+waits for a person or conflicts is said as ever. What waits for the person is not listed again: one
 line leads to the overview by its own count of `asks`. When GitHub did not answer about a
 repository, or some are still being found, the page says so and never says that nothing waits; a
 host that cannot answer keeps what it said before, with Try again. Signed out it is the landing.
@@ -597,7 +635,34 @@ gets the permission. Its person is asked again.
   the browser asks the person to stay. The Worker runs beside D1 (`placement` in `wrangler.toml`)
   and rooms are made there, since one write queries D1 some twenty times in turn.
 - **An accept is per head**, by an admin of the repository, of exactly what a finished CI run
-  of it weakens, which failed its proof job. The host keeps it and runs that failed job again
+  of it weakens, which failed its proof job. The page sends what it showed, and the host records
+  nothing when the run weakens anything else: a review covers every live run of the head and may be
+  older than the run. Nor when the work is at another commit by now (`works.head`), asked by
+  the very statement that writes the accept, since a CI run that opens moves the work outside its
+  room: a page may be behind, and the job of a commit the work moved on from must not run again. A
+  push that comes once the accept is kept, or that the host has not heard of, stops nothing.
+  A local run moves no work and keeps none back.
+  CI's first run of a commit moves the work to it, and a later one moves nothing, so running an older
+  commit again never takes the work back; a first run that comes late, after the work reached a newer
+  commit, does. After that, as after a push back to a commit CI ran before, the work is right again
+  once GitHub is asked about its open pull request; without one it stays at the commit whose first
+  CI run opened last, so an accept there still counts and an accept of any other commit is refused.
+  The host also records nothing when a newer CI run of the commit, not cancelled, took the run's place
+  (`review::word_of`, judged on the runs that same statement still finds as they were): any run of
+  a newer run of the same workflow, whatever its job is called, and within one workflow run a later one of the same leg,
+  or of the same job while GitHub has not named both, the gate after a leg or a leg after the
+  gate. Which of two workflow runs is newer only the run number says, which the host takes from
+  the job's signed token (`turn` in its source, over whatever the job sends) and compares only
+  within one workflow file; without two such numbers both are refused, whatever their jobs are called,
+  until a push, and after it too while two workflow files prove the same commit. The pages then
+  offer no accept, nor of a review stored before it named a run, until its work is checked again
+  (`/check all again` does so at once). Neither ids nor what opened first say it: a runner may come late, and running a workflow
+  again proves its old merge commit. A local run takes no CI run's place. Review still reads the
+  run of each leg that opened last, but names the run an accept is of (`to_accept`) and shows what
+  that one weakens first. A weakening two runs read differently, since the base branch moved
+  between them, is shown once; when another live run weakens something else, review shows both and
+  the accept is refused, until a push. An accept that holds is kept, and the host runs that failed
+  job again
   as the app: it lists the jobs of the run's workflow run attempt (`GET /repos/{owner}/{repo}/
   actions/runs/{run_id}/attempts/{attempt}/jobs`) and re-runs the run's own job when it failed
   (`POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun`): the job its runner took, see
@@ -614,7 +679,7 @@ gets the permission. Its person is asked again.
 | `PATCH /api/v2/notes/<id>` | Body `{"words", "linked"?}`: new words for that open note, or with `linked` for every open note of its group. `200 {"notes"}`. `400` for empty words; `403` without write access; `409` for a resolved note. |
 | `POST /api/v2/notes/<id>/resolve` | Body `{"linked"?}`: that note, or with `linked` every open note of its group too. `200 {"note", "notes"}` (every note resolved). `403` without write access. |
 | `POST /api/v2/runs/<run>/merge` | Body `{}`. A person merges the pull request at the head this CI run proved. `202` once GitHub is owed the merge, also when it already was; the review says how it went. `403` without write access, `409` saying why when the head moved, the pull request is closed or it is not ready. |
-| `POST /api/v2/runs/<run>/accept` | Body `{}`. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
+| `POST /api/v2/runs/<run>/accept` | Body `{"head", "weakened"}`, the commit and the weakenings the page showed. `201 {"accept"}`, once GitHub runs the failed proof job again. `403` unless admin, `409` unless the run is done with weakenings and they are exactly those shown, at that commit, the work is still at that commit as far as the host knows, and no newer CI run took its place (nothing is recorded and no job runs again then), `400` when the page does not say what it showed; `502` when the accept is kept but GitHub did not run the job again (run it again on GitHub). |
 | `GET /api/v2/home` | What the home page shows the session's person (`events::Home`); `401` without a session. |
 | `GET /api/v2/health/<owner>/<repo>` | The repository's proof health (`health::Health`) for whoever may read it. |
 | `GET /api/v2/releases/<owner>/<repo>` | The repository's published releases for whoever may read it: `{"kind": "listed", "releases": [{"tag", "name", "published", "prerelease", "url"}], "more"}`, at most ten, the last published first of those read (**5 Releases** above), kept 5 minutes; `{"kind": "unavailable"}`, kept a minute, when the app is not installed there or may not see them. A GitHub that does not answer is a `500`, never an empty list, and so are ten full pages of GitHub's list that hold no more than ten published ones, since more may be left. |

@@ -47,7 +47,12 @@ fn took_all(job: &Job, pictures: &[(&str, &str, &[u8])], outcome: &str, extra: &
 /// The bytes the showcase address of `picture` of `check` in owner/showcase serves, or its status
 /// when it serves none.
 fn shows(check: &str, picture: &str) -> Result<Vec<u8>, u16> {
-    let answer = get_url(&showcase("owner/showcase", check, picture), &[]);
+    shows_of("owner/showcase", check, picture)
+}
+
+/// As `shows`, of `repository`.
+fn shows_of(repository: &str, check: &str, picture: &str) -> Result<Vec<u8>, u16> {
+    let answer = get_url(&showcase(repository, check, picture), &[]);
     match answer.status {
         200 => Ok(answer.body),
         status => Err(status),
@@ -286,7 +291,10 @@ pub(crate) fn a_rerun_of_an_older_push_never_takes_the_showcase_picture_back() {
 }
 
 pub(crate) fn a_showcase_picture_counts_a_weakening_only_once_an_admin_accepted_it() {
-    let main = Job::push("owner/showcase", DEFAULT);
+    // A repository no other test pushes to: a newer push to its default branch moves the work on,
+    // and an accept of the commit before is refused.
+    let repository = "owner/accepted-showcase";
+    let main = Job::push(repository, DEFAULT);
     // Two checks, one asked before the accept and one after, as each address is kept a while.
     let pictures = |at: &'static [u8]| {
         [
@@ -306,18 +314,18 @@ pub(crate) fn a_showcase_picture_counts_a_weakening_only_once_an_admin_accepted_
     // cancelled when its work is observed first.
     world()
         .github
-        .job_ended("owner/showcase", 9802, 98021, "proof", RUNNER, "failure");
+        .job_ended(repository, 9802, 98021, "proof", RUNNER, "failure");
     assert_eq!(
-        shows("weak-before", "home.png").as_deref(),
+        shows_of(repository, "weak-before", "home.png").as_deref(),
         Ok(&b"showcase strong"[..]),
         "what a push weakens fails it until an admin accepts it"
     );
 
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&commit("w2")));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
-        shows("weak-after", "home.png").as_deref(),
+        shows_of(repository, "weak-after", "home.png").as_deref(),
         Ok(&b"showcase weakened"[..]),
         "an accepted weakening does not fail it"
     );

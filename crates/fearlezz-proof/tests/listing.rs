@@ -3,6 +3,7 @@
 //! as its own page does; only a local run, or a work with no review yet, is worded from its
 //! newest run.
 
+use fearlezz_proof::Pull;
 use fearlezz_proof::events::{Latest, Listed, RunState, Share, Source, Standing, Work};
 use fearlezz_proof::floor::{Part, Weakening};
 use fearlezz_proof::review::{Review, State, Title};
@@ -36,6 +37,7 @@ fn listed(
                 planned: Vec::new(),
                 workflow: None,
                 gate: false,
+                turn: None,
             },
             state,
             failed,
@@ -44,6 +46,7 @@ fn listed(
         notes,
         weakened,
         conflict: None,
+        ci_failed: false,
         standing: Standing::None,
         word: String::new(),
         waits: Vec::new(),
@@ -58,6 +61,7 @@ fn review(state: State) -> Review {
         state,
         pictures: Vec::new(),
         weakened: Vec::new(),
+        to_accept: None,
         accept: None,
         broken: false,
         notes: Vec::new(),
@@ -156,12 +160,7 @@ fn a_newest_run_that_failed_or_stopped_says_so_first_as_the_work_page_does() {
 #[test]
 fn a_weakening_that_waits_for_an_accept_waits_for_a_person_not_fails() {
     let mut waiting = review(State::Failed);
-    waiting.weakened = vec![Weakening {
-        part: Part::Check("tests".into()),
-        hows: vec!["it is gone".into()],
-        was: Some("[check.tests]".into()),
-        now: None,
-    }];
+    waiting.weakened = vec![weakening()];
     let row = listed(Some(RunState::Done), 0, 0, 0, true).worded(Some(&waiting));
     assert_eq!(row.standing, Standing::Waits);
 }
@@ -176,6 +175,94 @@ fn a_local_run_is_worded_from_itself_whatever_the_review_says() {
     }
     let row = local.worded(Some(&review(State::Approved)));
     assert_eq!(row.standing, Standing::Running);
+}
+
+/// The check `tests` taken out.
+fn weakening() -> Weakening {
+    Weakening {
+        part: Part::Check("tests".into()),
+        hows: vec!["it is gone".into()],
+        was: Some("[check.tests]".into()),
+        now: None,
+    }
+}
+
+/// The pull request of the head `h` whose newest run is a local one of the state `ended`.
+fn run_locally(ended: RunState) -> Listed {
+    let mut row = listed(Some(ended), 0, 0, 0, false);
+    row.work.pull = Some(Pull {
+        number: 7,
+        title: "a".into(),
+        url: None,
+    });
+    if let Some(latest) = &mut row.latest {
+        latest.source = Source::Local {
+            login: "dev".into(),
+        };
+    }
+    row
+}
+
+#[test]
+fn a_local_run_hides_that_ci_failed_the_newest_head_of_an_open_pull_request() {
+    let mut failed = review(State::Failed);
+    failed.broken = true;
+    let hides = |row: &Listed, review: &Review| row.hides_failed_ci(Some("h"), Some(review));
+    for ended in [RunState::Done, RunState::Running, RunState::Cancelled] {
+        assert!(hides(&run_locally(ended), &failed), "{ended:?}");
+    }
+    // A weakening that waits beside the failed check changes nothing of it.
+    let mut both = failed.clone();
+    both.weakened = vec![weakening()];
+    assert!(hides(&run_locally(RunState::Done), &both));
+
+    // The weakening alone waits for an admin, and a review stored before the host kept why its
+    // proof failed does not say.
+    let mut weaker = both.clone();
+    weaker.broken = false;
+    assert!(!hides(&run_locally(RunState::Done), &weaker));
+    assert!(!hides(&run_locally(RunState::Done), &review(State::Failed)));
+    // CI proves the head again, or ended otherwise since.
+    for state in [
+        State::Ci,
+        State::Conflict,
+        State::Running,
+        State::Cancelled,
+        State::NeedsChange,
+        State::Waits,
+        State::Approved,
+    ] {
+        let mut now = failed.clone();
+        now.state = state;
+        assert!(!hides(&run_locally(RunState::Done), &now), "{state:?}");
+    }
+    // The review is of an older head, or none is known.
+    let row = run_locally(RunState::Done);
+    assert!(!row.hides_failed_ci(Some("pushed since"), Some(&failed)));
+    assert!(!row.hides_failed_ci(None, Some(&failed)));
+    assert!(!row.hides_failed_ci(Some("h"), None));
+    // Its newest run is CI's, which says so itself; it is closed; it has no pull request.
+    let mut ci = row.clone();
+    ci.latest = listed(Some(RunState::Done), 1, 0, 0, false).latest;
+    let mut closed = row.clone();
+    closed.work.closed = true;
+    let mut branch = row.clone();
+    branch.work.pull = None;
+    for other in [ci, closed, branch] {
+        assert!(!hides(&other, &failed), "{other:?}");
+    }
+}
+
+#[test]
+fn that_ci_failed_is_left_out_unless_it_did() {
+    let mut row = run_locally(RunState::Done);
+    let sent = serde_json::to_value(&row).unwrap();
+    assert!(sent.get("ci_failed").is_none(), "{sent}");
+    // An older host does not send it.
+    let read: Listed = serde_json::from_value(sent).unwrap();
+    assert!(!read.ci_failed);
+    row.ci_failed = true;
+    assert_eq!(serde_json::to_value(&row).unwrap()["ci_failed"], true);
 }
 
 #[test]

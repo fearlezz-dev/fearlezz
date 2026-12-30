@@ -12,11 +12,12 @@ import { ago } from "./ago";
 import { passRate } from "./checks";
 import { Sketch } from "./draw/Sketch";
 import { type Rng, box, hatch, ln, seg } from "./draw/pencil";
+import { questionOpen } from "./AcceptQuestion";
 import { AdminSection, adminKeys } from "./AdminSection";
 import type { AdminRead } from "./admin";
 import { Fill, Ghost, GhostBars, GhostLanes, GhostPage, GhostRows } from "./Ghost";
 import { Icon } from "./icons";
-import { type Step, calmLine, guidance, unknownInCi, partLine } from "./guidance";
+import { type Step, calmLine, failedInCi, guidance, partLine, unknownInCi } from "./guidance";
 import { inlined } from "./inline";
 import { type Status, connect } from "./live";
 import { BreakLine } from "./parts/BreakLine";
@@ -35,7 +36,9 @@ import {
   branchStands,
   dur,
   failsMost,
+  isLocal,
   openSummary,
+  openStands,
   openWork,
   pace,
   sectionOfKey,
@@ -45,7 +48,7 @@ import {
   trend,
 } from "./repository";
 import { ReleasesSection } from "./ReleasesSection";
-import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { Conflict, FailedCi, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { commands } from "./shell/commands";
 import { Frame } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
@@ -129,7 +132,8 @@ export function RepositoryPage(props: { repository: string }) {
     <Frame
       page="repository"
       live={status() === "connecting" ? undefined : status() === "live"}
-      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(admin())] : []}
+      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(adminRead(), status() === "live", questionOpen())] : []}
+      esc={questionOpen() ? "cancel" : undefined}
       head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={sectioned()} />}
     >
       <Switch>
@@ -149,7 +153,7 @@ export function RepositoryPage(props: { repository: string }) {
         <Match when={list.state}>
           {(state) => (
             <div class="rp-sections">
-              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()))} />
+              <Guide steps={guidance(state(), admin())} calm={calmLine(status() === "live", adminRead(), state().cut, unknownInCi(state()), failedInCi(state()))} part={partLine(adminRead(), state().cut, unknownInCi(state()), failedInCi(state()))} />
               <Section id="work" n={1}>
                 <OpenWork works={openWork(state())} now={now()} />
               </Section>
@@ -183,6 +187,7 @@ export function RepositoryPage(props: { repository: string }) {
                 <AdminSection
                   repository={name()}
                   now={now()}
+                  live={status() === "live"}
                   onRead={setAdminRead}
                   sheet={(title, sum, body) => (
                     <Sheet n={6} title={title} sum={sum}>
@@ -397,14 +402,26 @@ function OpenWork(props: { works: Listed[]; now: number }) {
         <ol class="rp-rows" aria-label="Open work">
           <For each={props.works}>
             {(w) => (
-              <li class="rp-row rp-work" data-work={w.work.branch} data-listed={w.path} data-state={w.standing}>
+              <li class="rp-row rp-work" data-work={w.work.branch} data-listed={w.path} data-state={openStands(w)}>
                 <a class="rp-name" href={w.path}>
                   <b>{w.work.pull?.title || w.work.branch}</b>
                   <Show when={w.work.pull}>{(pull) => <span class="rp-mono"> #{pull().number}</span>}</Show>
                 </a>
                 <span class="rp-mono rp-detail">{w.waits.length ? w.waits.join(", ") : ago(props.now - w.active)}</span>
                 <span class="rp-end">
-                  <Standing listed={w} />
+                  <Show when={isLocal(w) && w.standing === "waits"}>
+                    <span class="rp-local">
+                      <LocalRun seed={`${w.path} local`} />
+                    </span>
+                  </Show>
+                  <Show when={openStands(w) === "local"} fallback={<Standing listed={w} />}>
+                    <LocalRun seed={w.path} />
+                  </Show>
+                  <Show when={w.ci_failed}>
+                    <span class="rp-ci">
+                      <FailedCi seed={`${w.path} ci`} />
+                    </span>
+                  </Show>
                   <Conflict listed={w} />
                 </span>
               </li>
