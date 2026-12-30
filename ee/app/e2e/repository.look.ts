@@ -7,6 +7,7 @@
 import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import type { Admin } from "../src/admin";
 import type { Listed, Listing, Snapshot } from "../src/proof";
+import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled, show } from "./host";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
@@ -840,6 +841,27 @@ for (const [how, letGoOn] of Object.entries(SPACE_MOVES)) {
     await expect(confirm).toHaveCount(0);
     await expect.poll(() => accepted).toEqual([`/api/v2/runs/${run}/accept`]);
     expect(shown).toEqual([{ head, weakened }]);
+  });
+}
+
+for (const beside of Object.keys(BESIDE_ENTER) as (keyof typeof BESIDE_ENTER)[]) {
+  test(`${beside} and Enter held while the focus comes to Accept accept nothing, and a new press does`, async ({ page }) => {
+    const { accepted, cancel, confirm, admin } = await asking(page);
+    await admin.locator("[data-admin-accept]").click();
+    await expect(cancel).toBeFocused();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await enterDown(page, beside, 2);
+    await confirm.locator("[data-accept-yes]").focus();
+    await enterDown(page, beside, 3, true);
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+    await expect(confirm).toHaveCount(1);
+    await enterUp(page);
+    // Pressed on Accept itself it is a yes, as it is on any button.
+    await enterDown(page, beside);
+    await enterUp(page);
+    await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+    await expect(confirm).toHaveCount(0);
   });
 }
 

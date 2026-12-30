@@ -4,6 +4,7 @@
 
 import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import type { Review, Snapshot, WorkChange } from "../src/proof";
+import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled } from "./host";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { WORK, WORK_PATH } from "./states";
@@ -188,6 +189,26 @@ test("Space asks on the work's page as it is let go, and on Cancel, also held, t
   }
   expect(accepted).toEqual([]);
 });
+
+for (const beside of Object.keys(BESIDE_ENTER) as (keyof typeof BESIDE_ENTER)[]) {
+  test(`${beside} and Enter held while the focus comes to the work page's Accept accept nothing, and a new press does`, async ({ page }) => {
+    const { accepted, ask, confirm, yes } = await asking(page);
+    await ask.click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await enterDown(page, beside, 2);
+    await yes.focus();
+    await enterDown(page, beside, 3, true);
+    await page.waitForTimeout(100);
+    expect(accepted).toEqual([]);
+    await expect(confirm).toHaveCount(1);
+    await enterUp(page);
+    // Pressed on Accept itself it is a yes, as it is on any button.
+    await enterDown(page, beside);
+    await enterUp(page);
+    await expect.poll(() => accepted).toEqual([ACCEPT]);
+    await expect(confirm).toHaveCount(0);
+  });
+}
 
 test("while the work page asks, the foot says Esc cancels, until the question ends", async ({ page, isMobile }) => {
   const { review, now, ask, confirm } = await asking(page);

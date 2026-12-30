@@ -59,8 +59,11 @@ export function AcceptQuestion(props: { class: string; shown: Weakened; list?: b
     // Taken before the page's own keys, so Esc never also leaves the page.
     const keys = (e: KeyboardEvent) => {
       // What lies over the page has the keys while it is open.
-      if (paletteOpen() || dialogOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (paletteOpen() || dialogOpen()) return;
       if (e.key !== "Enter" && e.key !== "Escape") return;
+      // With another key held they are the browser's, which may press a button by such an Enter too:
+      // that is an answer when pressed, but not as it repeats.
+      if ((e.metaKey || e.ctrlKey || e.altKey) && !(e.key === "Enter" && e.repeat)) return;
       // Enter is of the control that has the focus: only one of the question's own answers it.
       // With the focus nowhere, as when the button that had it went away, it answers nothing.
       const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
