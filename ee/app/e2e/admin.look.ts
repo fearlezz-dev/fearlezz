@@ -82,7 +82,7 @@ test("A asks to confirm in place, the TOML still shown; Esc takes it back and En
   // A, the button and /accept each only ask.
   await page.keyboard.press("a");
   const confirm = admin.locator("[data-accept-confirm]");
-  await expect(confirm).toContainText("Sure? Its proof job runs again.");
+  await expect(confirm).toContainText(`Accept 1 weaker part of ${ADMIN_FULL.weaker[0]!.head.slice(0, 7)}? Its proof job runs again.`);
   await expect(admin.getByText('run = "cargo test -p fearlezz"')).toBeVisible();
   await stills(page, "admin/accept-confirm");
   await page.keyboard.press("Escape");

@@ -130,7 +130,7 @@ export function RepositoryPage(props: { repository: string }) {
     <Frame
       page="repository"
       live={status() === "connecting" ? undefined : status() === "live"}
-      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(admin(), questionOpen())] : []}
+      keys={sectioned() ? [["1 to 6", "jump to a section"], ...adminKeys(adminRead(), status() === "live", questionOpen())] : []}
       esc={questionOpen() ? "cancel" : undefined}
       head={<Head repository={name()} main={list.state && sections(list.state).main} now={now()} jumps={sectioned()} />}
     >
@@ -185,6 +185,7 @@ export function RepositoryPage(props: { repository: string }) {
                 <AdminSection
                   repository={name()}
                   now={now()}
+                  live={status() === "live"}
                   onRead={setAdminRead}
                   sheet={(title, sum, body) => (
                     <Sheet n={6} title={title} sum={sum}>

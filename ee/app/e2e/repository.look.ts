@@ -4,7 +4,7 @@
 // `repository/<state>/<theme>`, and `repository/<state>/<section>/<theme>` after a jump; the
 // project is the viewport.
 
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import type { Admin } from "../src/admin";
 import type { Listed, Listing, Snapshot } from "../src/proof";
 import { serve, settled, show } from "./host";
@@ -413,8 +413,9 @@ test("Admin is read again each minute, once at a time", async ({ page }) => {
 
 /** The repository page with a weaker proof (run r7) for an admin: `accepted` is each accept sent and `shown` what each said was shown, which
  * never leaves the page, `told` what reading Admin answers from now on, `back` has the page read it by
- * itself, `end` ends the Check again under way, and `send` is the live connection. The weaker proof
- * is of `work` when given, which is listed with it. */
+ * itself, `end` ends the Check again under way, and `send` is the live connection, which `drop` ends
+ * until `reach` lets the page open it again. The weaker proof is of `work` when given, which is
+ * listed with it. */
 async function asking(page: Page, work?: Listed, rows = 1) {
   const world = REPOSITORY_STATES["no-open"]!;
   const full = { ...ADMIN_STATES.full!.admin! };
@@ -425,7 +426,16 @@ async function asking(page: Page, work?: Listed, rows = 1) {
   }
   const live = world.live as Extract<Listing, { kind: "snapshot" }>;
   const works = work ? [...live.works.filter((w) => w.path !== work.path), work] : live.works;
-  const { send } = await serve(page, { ...world, live: { ...live, works }, admin: full });
+  const listing = { ...live, works };
+  await serve(page, { ...world, live: listing, admin: full });
+  // Beside the fake host's own connection, so that a test may drop it and say when it opens again.
+  let socket: WebSocketRoute;
+  let away = false;
+  await page.routeWebSocket((url) => url.pathname === `/live${REPOSITORY_PATH}`, (opened) => {
+    if (away) return void opened.close();
+    socket = opened;
+    opened.send(JSON.stringify(listing));
+  });
   await page.goto(REPOSITORY_PATH);
   await settled(page, false);
   const accepted: string[] = [];
@@ -445,7 +455,12 @@ async function asking(page: Page, work?: Listed, rows = 1) {
     full,
     accepted,
     shown,
-    send,
+    send: (message: unknown) => socket.send(JSON.stringify(message)),
+    drop: () => {
+      away = true;
+      return socket.close();
+    },
+    reach: () => void (away = false),
     end: () => end(),
     told: (answer: { status?: number; json: unknown }) => page.route("**/api/v2/admin/**", (route) => route.fulfill(answer)),
     back: () => page.evaluate(() => window.dispatchEvent(new Event("focus"))),
@@ -631,6 +646,95 @@ for (const [name, answer] of [
     expect(accepted).toEqual([]);
   });
 }
+
+// The page can no longer tell that this person may accept that proof, until it can again.
+for (const [name, ends, back] of [
+  ["Admin says the person is no longer an admin", "role", "admin again"],
+  ["the live connection drops", "connection", "connected again"],
+  ["Admin cannot be read again", "read", "read again"],
+] as const) {
+  for (const answer of ["Accept", "Cancel"] as const) {
+    test(`once ${name} the question with the focus on ${answer} ends, and is not back once ${back}`, async ({ page }) => {
+      const { full, accepted, shown, drop, reach, told, back: comeBack, yes, confirm, admin } = await asking(page);
+      const ask = admin.locator("[data-admin-accept]");
+      const foot = page.locator(".bp-shell-keys span", { hasText: /^A\s*accept$/ });
+      await expect(foot).toHaveCount(1);
+      await page.keyboard.press("a");
+      await confirm.getByRole("button", { name: answer }).focus();
+      if (ends === "connection") await drop();
+      else {
+        await told(ends === "role" ? { json: { ...full, role: "write" } } : FAILED);
+        await comeBack();
+      }
+      await expect(confirm).toHaveCount(0);
+      // What waits stays shown, and the focus goes on to the section.
+      await expect(admin.locator("[data-weaker-work]")).toHaveCount(1);
+      await expect(page.locator("#section-admin")).toBeFocused();
+      await page.keyboard.press("Enter");
+      // Neither the button, its key nor its command asks meanwhile, and the foot leaves the key out.
+      await expect(ask).toBeDisabled();
+      await expect(ask.locator("kbd")).toHaveCount(0);
+      await expect(foot).toHaveCount(0);
+      await page.keyboard.press("a");
+      await page.keyboard.press("/");
+      await page.keyboard.type("accept");
+      const command = page.getByRole("option", { name: "/accept 137" });
+      await expect(command).toHaveAttribute("aria-disabled", "true");
+      await command.click({ force: true });
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(confirm).toHaveCount(0);
+
+      if (ends === "connection") reach();
+      else {
+        await told({ json: full });
+        await comeBack();
+      }
+      // The very same proof waits again: nobody asked to accept it now.
+      await expect(ask).toBeEnabled({ timeout: 15_000 });
+      await expect(foot).toHaveCount(1);
+      await expect(confirm).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(100);
+      expect(accepted).toEqual([]);
+      // Asked anew, it is of what is shown.
+      await page.keyboard.press("a");
+      await yes();
+      await expect.poll(() => accepted).toEqual(["/api/v2/runs/r7/accept"]);
+      expect(shown).toEqual([{ head: full.weaker[0]!.head, weakened: full.weaker[0]!.weakened }]);
+    });
+  }
+}
+
+test("the button that asks hands its focus to the section when the live connection drops", async ({ page }) => {
+  const { accepted, drop, reach, confirm, admin } = await asking(page);
+  const ask = admin.locator("[data-admin-accept]");
+  await ask.focus();
+  await drop();
+  await expect(ask).toBeDisabled();
+  await expect(page.locator("#section-admin")).toBeFocused();
+  reach();
+  await expect(ask).toBeEnabled({ timeout: 15_000 });
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  expect(accepted).toEqual([]);
+});
+
+test("the question names the commit that was shown, and a newer one by its own name", async ({ page }) => {
+  const { full, accepted, shown, told, back, yes, confirm, admin } = await asking(page);
+  const next = "b".repeat(40);
+  await page.keyboard.press("a");
+  await expect(confirm).toContainText(`of ${full.weaker[0]!.head.slice(0, 7)}?`);
+  await told({ json: { ...full, weaker: full.weaker.map((w) => ({ ...w, head: next, run: "r8", title: `${w.title}, renamed` })) } });
+  await back();
+  await expect(admin.locator("[data-weaker-work]")).toContainText("renamed");
+  await expect(confirm).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(confirm).toContainText("Accept 1 weaker part of bbbbbbb? Its proof job runs again.");
+  await yes();
+  await expect.poll(() => accepted).toEqual(["/api/v2/runs/r8/accept"]);
+  expect(shown).toEqual([{ head: next, weakened: full.weaker[0]!.weakened }]);
+});
 
 // A read under way when the question is asked was sent before it, and answers after it.
 for (const [name, answer] of [
@@ -1065,10 +1169,10 @@ test("a second click where Accept was only leaves the question, however late it 
 
 // The guard behind the places: should the two ever meet again, a double click is still no answer.
 test("the second click of a double click is no answer on Accept itself, nor takes the focus there", async ({ page }) => {
-  const { accepted, cancel, confirm, admin } = await asking(page);
+  const { full, accepted, cancel, confirm, admin } = await asking(page);
   await admin.locator("[data-admin-accept]").click();
   // What accepting does is read out with Cancel, where the focus is.
-  await expect(confirm).toHaveAccessibleDescription("Sure? Its proof job runs again.");
+  await expect(confirm).toHaveAccessibleDescription(`Accept 1 weaker part of ${full.weaker[0]!.head.slice(0, 7)}? Its proof job runs again.`);
   const kept = await confirm.locator("[data-accept-yes]").evaluate((yes) => {
     const second = { bubbles: true, cancelable: true, detail: 2 };
     const down = yes.dispatchEvent(new MouseEvent("mousedown", second));

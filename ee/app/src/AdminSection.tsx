@@ -103,14 +103,25 @@ const ROLES: {
   { role: "read", github: "read", here: "look only" },
 ];
 
+/** Why the person may not be asked to accept a weaker proof now: they are no admin, or the page
+ * cannot tell whether what it shows still waits. */
+function noAsking(read: AdminRead, live: boolean): string | undefined {
+  if (read.kind !== "admin") return "not known now what waits";
+  const role = cannot(read.admin.role, "admin");
+  if (role) return role;
+  if (!live) return "not connected now; the page tries again by itself";
+  return read.old ? "could not be read again; the page tries again by itself" : undefined;
+}
+
 /** The keys the section answers while it has rows to act on, for the page's foot. While it is
  * `asking` to accept, A only asks, so beside that question it is not named: it would read as the yes. */
-export function adminKeys(admin: Admin | undefined, asking: boolean): [string, string][] {
-  if (!admin) return [];
+export function adminKeys(read: AdminRead, live: boolean, asking: boolean): [string, string][] {
+  if (read.kind !== "admin") return [];
+  const { admin } = read;
   const keys: [string, string][] = [];
   if (admin.stuck.length && !cannot(admin.role, "write"))
     keys.push(["R", "check again"]);
-  if (!asking && admin.weaker[0]?.run && !cannot(admin.role, "admin"))
+  if (!asking && admin.weaker[0]?.run && !noAsking(read, live))
     keys.push(["A", "accept"]);
   return keys;
 }
@@ -118,6 +129,8 @@ export function adminKeys(admin: Admin | undefined, asking: boolean): [string, s
 export function AdminSection(props: {
   repository: string;
   now: number;
+  /** Whether the page's live connection is open. */
+  live: boolean;
   /** Told what the section knows, each time that changes. */
   onRead?: (read: AdminRead) => void;
   sheet: (
@@ -209,8 +222,9 @@ export function AdminSection(props: {
     proof: string;
     shown: Weakened;
   }>();
+  const noAccept = () => noAsking(known(), props.live);
   const askAccept = (w: Admin["weaker"][number]) => {
-    if (!w.run) return;
+    if (!w.run || noAccept()) return;
     const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
     setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
     const row = document.querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`);
@@ -218,20 +232,25 @@ export function AdminSection(props: {
     row?.querySelector<HTMLElement>("[data-accept-no]")?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
   };
-  // Ends a question: the focus its buttons had goes on to the section.
-  const endQuestion = () => {
-    if (document.activeElement?.closest("[data-accept-confirm]"))
+  // The focus of a button that goes away goes on to the section.
+  const leave = (buttons: string) => {
+    if (document.activeElement?.closest(buttons))
       document.getElementById("section-admin")?.focus({ preventScroll: true });
+  };
+  const endQuestion = () => {
+    leave("[data-accept-confirm]");
     setConfirming(undefined);
   };
-  // The question ends once that very proof is no longer shown, whoever had Admin read again, and
-  // does not come back with it. Computed, so before the page takes its buttons away: an effect
-  // comes after, when the focus is lost already.
+  // The question ends once that very proof is no longer shown, whoever had Admin read again, or this
+  // person may not be asked now, and does not come back by itself. Computed, so before the page
+  // takes its buttons away: an effect comes after, when the focus is lost already.
   createComputed(() => {
     const c = confirming();
-    if (c && !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof))
+    if (c && (noAccept() || !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof)))
       endQuestion();
   });
+  // A button that may not ask now takes no focus.
+  createComputed(() => noAccept() && leave("[data-weaker] button"));
   // The row asked about may move while Cancel has the focus.
   keepFocus(() => admin()?.weaker.map((w) => w.path).join("\n"));
   // Read again by itself, one read at a time, so that the top of the page stays true. It changes
@@ -253,8 +272,7 @@ export function AdminSection(props: {
           },
           () => {
             if (late()) return;
-            // What is shown stays, but may no longer be what waits.
-            endQuestion();
+            // What is shown stays, but may no longer be what waits, so nothing of it is asked.
             setOld(true);
           },
         )
@@ -308,7 +326,7 @@ export function AdminSection(props: {
     const a = admin();
     if (!a) return;
     const write = cannot(a.role, "write");
-    const adminOnly = cannot(a.role, "admin");
+    const no = noAccept();
     const entries = [
       ...a.stuck.map((s) => ({
         id: `check-again:${s.path}`,
@@ -331,8 +349,8 @@ export function AdminSection(props: {
         id: `accept:${w.path}`,
         kind: "command" as const,
         title: `/accept ${w.pull ?? w.branch}`,
-        detail: adminOnly ?? `the weaker proof of ${label(w)}`,
-        ...(adminOnly || !w.run ? { why: adminOnly ?? "no CI run can be accepted now" } : {}),
+        detail: no ?? `the weaker proof of ${label(w)}`,
+        ...(no || !w.run ? { why: no ?? "no CI run can be accepted now" } : {}),
         run: () => askAccept(w),
       })),
       {
@@ -423,7 +441,8 @@ export function AdminSection(props: {
               <Weaker
                 admin={a()}
                 busy={busy()}
-                confirming={confirming()?.path}
+                why={noAccept()}
+                confirming={confirming()}
                 onAccept={askAccept}
                 onConfirm={confirmed}
                 onCancel={endQuestion}
@@ -615,12 +634,13 @@ function CheckedLine(props: { said: Checked | { error: string } }) {
 function Weaker(props: {
   admin: Admin;
   busy: string;
-  confirming: string | undefined;
+  /** Why no accept may be asked now, if so. */
+  why: string | undefined;
+  confirming: { path: string; shown: Weakened } | undefined;
   onAccept: (w: Admin["weaker"][number]) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const why = () => cannot(props.admin.role, "admin");
   return (
     <Show
       when={props.admin.weaker.length > 0}
@@ -685,37 +705,40 @@ function Weaker(props: {
                   </Show>
                 </div>
                 <Show
-                  when={props.confirming !== w.path}
+                  when={props.confirming?.path === w.path && props.confirming}
+                  keyed
                   fallback={
+                    <span class="ad-act ad-act-col">
+                      <Button
+                        kind={i() === 0 ? "filled" : "outline"}
+                        keyHint={i() === 0 && !props.why && w.run ? "A" : undefined}
+                        disabled={!!props.why || !w.run || props.busy === w.path}
+                        onClick={() => props.onAccept(w)}
+                        title={props.why}
+                        {...(i() === 0 ? { "data-admin-accept": "" } : {})}
+                      >
+                        Accept
+                      </Button>
+                      <LinkButton kind="text" href={w.path}>
+                        Open the work
+                      </LinkButton>
+                    </span>
+                  }
+                >
+                  {(question) => (
                     <AcceptQuestion
                       class="ad-act ad-act-col ad-confirm"
-                      ask="Sure? Its proof job runs again."
+                      shown={question.shown}
                       onAccept={props.onConfirm}
                       onCancel={props.onCancel}
                     />
-                  }
-                >
-                  <span class="ad-act ad-act-col">
-                    <Button
-                      kind={i() === 0 ? "filled" : "outline"}
-                      keyHint={i() === 0 && !why() && w.run ? "A" : undefined}
-                      disabled={!!why() || !w.run || props.busy === w.path}
-                      onClick={() => props.onAccept(w)}
-                      title={why()}
-                      {...(i() === 0 ? { "data-admin-accept": "" } : {})}
-                    >
-                      Accept
-                    </Button>
-                    <LinkButton kind="text" href={w.path}>
-                      Open the work
-                    </LinkButton>
-                  </span>
+                  )}
                 </Show>
               </li>
             )}
           </For>
         </ol>
-        <Show when={why()}>{(w) => <p class="ad-note">{w()}</p>}</Show>
+        <Show when={cannot(props.admin.role, "admin")}>{(w) => <p class="ad-note">{w()}</p>}</Show>
       </Card>
     </Show>
   );

@@ -226,9 +226,12 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not once a read
   somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
-  the proof shown when it was asked (its run, commit and weakenings): it ends when Admin read
-  again shows another or cannot be read, so Enter never accepts one nobody was asked about, and the
-  accept says what was shown, which the host checks. It opens with the focus on Cancel. Enter presses
+  the proof shown when it was asked (its run, commit and weakenings) and names that commit: it ends
+  when Admin read again shows another, says the person is no longer an admin or cannot be read, and
+  when the page's live connection drops, so Enter never accepts one nobody was asked about, and the
+  accept says what was shown, which the host checks. Until Admin is read again, or the connection is
+  back, nothing is asked (the button, A and `/accept` are off, which says why), and the question does
+  not come back by itself. It opens with the focus on Cancel. Enter presses
   the button or link that has the focus, so only on Accept itself does it accept; with the focus
   nowhere, or held, it answers nothing, nor does the second click of a double click. Space presses a
   button of the question as it comes up, and only the one it went down on: held while the focus goes
@@ -237,9 +240,10 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   comes, and the second click of a double click on an answer opens no work. A button of the question
   keeps the focus when its row moves, and once the question ends the focus goes on to the section.
   The page of a work asks the same way (`AcceptQuestion.tsx`), naming the commit and each weaker
-  part as they were shown. There it also ends when its live connection drops, when another accept
-  was given, or when who looks may no longer accept, which the host is asked as the question opens,
-  every 20 seconds and when the person comes back to the page; and once accepted it is not asked
+  part as they were shown, and ends when its live connection drops. There it also ends when another
+  accept was given, and the host is asked who looks as the question opens, every 20 seconds and when
+  the person comes back to the page (the repository page hears of a lost role as it reads Admin
+  again); and once accepted it is not asked
   again while that proof is still shown.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.

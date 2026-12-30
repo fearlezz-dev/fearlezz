@@ -2,13 +2,14 @@
 // repository page's Admin and on a work's page. It opens with the focus on Cancel. Only Accept in it
 // accepts, by a click or by Enter or Space while it has the focus; Esc, or either on Cancel, takes it
 // back. Whoever shows it keeps what was shown when it was asked, and ends it once that is no longer
-// shown.
+// shown, or the page cannot tell that this person may accept it.
 
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { bare } from "./admin";
 import { Button } from "./parts/Button";
-import type { Weakening } from "./proof";
+import type { Weakened } from "./review";
 import { dialogOpen, paletteOpen } from "./shell/Palette";
+import { short } from "./short";
 import "./accept.css";
 
 const [open, setOpen] = createSignal(false);
@@ -30,9 +31,9 @@ function spareTheRest() {
   document.addEventListener("click", rest, true);
 }
 
-/** Asks `ask`, naming each of `parts` where the page does not show them beside it; one at a time on
- * a page. */
-export function AcceptQuestion(props: { class: string; ask: string; parts?: readonly Weakening[]; onAccept: () => void; onCancel: () => void }) {
+/** Asks to accept `shown`, naming its commit, and with `list` each weaker part, where the page does
+ * not show them beside it; one at a time on a page. */
+export function AcceptQuestion(props: { class: string; shown: Weakened; list?: boolean; onAccept: () => void; onCancel: () => void }) {
   let cancel!: HTMLButtonElement;
   // The button Space went down on, null for anywhere else, while it is down.
   let spaceOn: Element | null | undefined;
@@ -78,13 +79,14 @@ export function AcceptQuestion(props: { class: string; ask: string; parts?: read
       setOpen(false);
     });
   });
+  const parts = () => props.shown.weakened;
   return (
     <div
       class={props.class}
       data-accept-confirm
       role="alertdialog"
       aria-label="Accept the weaker proof"
-      aria-describedby={props.parts ? "accept-means accept-parts" : "accept-means"}
+      aria-describedby={props.list ? "accept-means accept-parts" : "accept-means"}
       // A press beside its buttons, as the second of two where the one that asked was, leaves the
       // focus on them.
       onMouseDown={(e) => !e.target.closest("button") && e.preventDefault()}
@@ -96,20 +98,18 @@ export function AcceptQuestion(props: { class: string; ask: string; parts?: read
       }}
     >
       <span class="accept-ask" id="accept-means">
-        {props.ask}
+        Accept {parts().length} weaker {parts().length === 1 ? "part" : "parts"} of {short(props.shown.head)}? Its proof job runs again.
       </span>
-      <Show when={props.parts}>
-        {(parts) => (
-          <ul class="accept-parts" id="accept-parts">
-            <For each={parts()}>
-              {(w) => (
-                <li>
-                  <code class="wk-check">{"check" in w ? w.check : w.setting}</code> {w.hows.map(bare).join(", ")}
-                </li>
-              )}
-            </For>
-          </ul>
-        )}
+      <Show when={props.list}>
+        <ul class="accept-parts" id="accept-parts">
+          <For each={parts()}>
+            {(w) => (
+              <li>
+                <code class="wk-check">{"check" in w ? w.check : w.setting}</code> {w.hows.map(bare).join(", ")}
+              </li>
+            )}
+          </For>
+        </ul>
       </Show>
       <span class="accept-acts">
         <Button

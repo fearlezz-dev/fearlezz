@@ -561,12 +561,11 @@ function Asked(props: { question: Question; onLookAgain: () => Promise<boolean>;
   };
   void look();
   whileSeen(() => void look(), () => ASK_AGAIN);
-  const { head, weakened } = props.question.shown;
   return (
     <AcceptQuestion
       class="wk-confirm"
-      ask={`Accept ${weakened.length} weaker ${weakened.length === 1 ? "part" : "parts"} of ${short(head)}? Its proof job runs again.`}
-      parts={weakened}
+      shown={props.question.shown}
+      list
       onAccept={props.onAccept}
       onCancel={props.onCancel}
     />

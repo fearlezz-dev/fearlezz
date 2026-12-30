@@ -79,8 +79,8 @@
 }
 
 /* Accepting a weaker proof is asked in place of the row's buttons (accept.css). */
-.ad-confirm .accept-ask { white-space: nowrap; }
+.ad-confirm .accept-ask { max-width: 17em; }
 @media (max-width: 720px) {
   .ad-confirm { flex-direction: column; align-items: stretch; }
-  .ad-confirm .accept-ask { white-space: normal; }
+  .ad-confirm .accept-ask { max-width: none; }
 }
