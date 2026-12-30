@@ -1,5 +1,7 @@
 # Fable's architecture counsel (2026-12-01), condensed
 
+Agent session tracking was dropped on 2026-12-22 and is removed, so what this file says of the Space DO, `fearlezz-track`, the companion and what builds on them is history, not a plan.
+
 ## One idea
 Two Durable Objects with their own SQLite are the write authority:
 - Repo DO, one per GitHub repository id: GitHub mirror (pulls, branches, workflow runs, attempts, jobs with version guards), proofs (works, runs, checks, files, verdicts, accepts, notes), review derivation, outbox to GitHub, `due` scheduler on alarms.

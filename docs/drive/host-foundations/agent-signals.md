@@ -1,5 +1,7 @@
 # Agent session signals: inventory (2026-12-01)
 
+A record of its day: agent session tracking was dropped on 2026-12-22 and is removed.
+
 Saved from the inventory subagent's hand-back (its own write was refused).
 
 ## Summary

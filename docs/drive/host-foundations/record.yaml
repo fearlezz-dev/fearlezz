@@ -1,4 +1,6 @@
 # docs/drive/host-foundations/record.yaml: the working state of the proof host's redesign.
+# Agent session tracking was dropped on 2026-12-22 and is removed (the companion, fearlezz-track, the
+# Space store, waits and efforts), so what this file plans of it is history. ROADMAP.md says what is next.
 goal: >
   A much more fundamental redesign of how the hosted part works, not necessarily from the ground
   up but pretty much: a hundred times more resilient, much faster for the end user, GitHub
