@@ -979,6 +979,14 @@ fn main() {
             repository::a_listed_work_stands_where_its_review_says,
         ),
         (
+            "a_listed_local_run_says_that_ci_failed_the_newest_head",
+            repository::a_listed_local_run_says_that_ci_failed_the_newest_head,
+        ),
+        (
+            "a_listed_local_run_says_that_ci_failed_since_it_opened",
+            repository::a_listed_local_run_says_that_ci_failed_since_it_opened,
+        ),
+        (
             "the_repository_page_draws_with_its_listing_inline",
             repository::the_repository_page_draws_with_its_listing_inline,
         ),

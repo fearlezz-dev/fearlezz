@@ -18,8 +18,8 @@ import { Measure } from "./parts/Measure";
 import { TitleFooter } from "./parts/TitleBlock";
 import type { Home, Listed, Watched } from "./proof";
 import { type Said, keepReading } from "./reading";
-import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine } from "./repositories";
-import { Conflict, Jumps, RepositoryName, Sheet, Standing, jump } from "./Sheet";
+import { asksKnown, detailOf, healthLine, inboxLine, mainStands, openLine, workStands } from "./repositories";
+import { Conflict, Jumps, LocalRun, RepositoryName, Sheet, Standing, jump } from "./Sheet";
 import { Frame, type Key } from "./shell/Frame";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./repositories.css";
@@ -280,9 +280,7 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
             <>
               <code>{m().work.branch}</code>
               <Show when={mainStands(props.watched) === "local"} fallback={<Standing listed={m()} />}>
-                <Mark level="quiet" seed={m().path}>
-                  local run
-                </Mark>
+                <LocalRun seed={m().path} />
               </Show>
             </>
           )}
@@ -297,7 +295,7 @@ function RepositoryRow(props: { watched: Watched; now: number }) {
 function WorkRow(props: { listed: Listed; now: number }) {
   const about = createUniqueId();
   return (
-    <li class="rl-row" data-listed={props.listed.path} data-state={props.listed.standing}>
+    <li class="rl-row" data-listed={props.listed.path} data-state={workStands(props.listed)}>
       <span class="rl-what">
         <a class="rl-name" href={props.listed.path} aria-describedby={`${about}-detail ${about}-end`}>
           {props.listed.work.pull?.title || props.listed.work.branch}
@@ -307,7 +305,9 @@ function WorkRow(props: { listed: Listed; now: number }) {
       </span>
       <span class="rl-ago">{ago(props.now - props.listed.active)}</span>
       <span class="rl-end" id={`${about}-end`}>
-        <Standing listed={props.listed} />
+        <Show when={workStands(props.listed) === "local"} fallback={<Standing listed={props.listed} />}>
+          <LocalRun seed={props.listed.path} />
+        </Show>
         <Conflict listed={props.listed} />
       </span>
     </li>

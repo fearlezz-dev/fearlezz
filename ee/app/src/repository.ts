@@ -31,6 +31,29 @@ export const isLocal = (listed: Listed): boolean => listed.latest?.source.kind =
  * that went, since it proves nothing of the branch. */
 export const branchStands = (main: Listed): ListedStanding | "local" => (isLocal(main) ? "local" : main.standing);
 
+/** Where an open work stands in the list of them: `local` in place of passed when its newest run
+ * was a local one, which proves nothing. Everywhere else it stands as ever: a local run that failed
+ * still needs action, and its word (`wordOf`) says whose it is. */
+export const openStands = (work: Listed): ListedStanding | "local" => (isLocal(work) && work.standing === "passed" ? "local" : work.standing);
+
+/** The word for where a work stands, which says so when it is only how a local run went. What waits
+ * for a person and a conflict keep their word: neither is settled by that run. */
+export function wordOf(listed: Listed): string {
+  if (!isLocal(listed)) return listed.word;
+  switch (listed.standing) {
+    case "failed":
+    case "cancelled":
+      return `local run ${listed.word}`;
+    case "running":
+      return "runs locally";
+    case "waits":
+    case "conflict":
+    case "passed":
+    case "none":
+      return listed.word;
+  }
+}
+
 /** Which group a work is in: a closed pull request's is done whatever its run said, and a head
  * that conflicts with its base needs a push, also one that passed. What waits for a person is
  * theirs first. */

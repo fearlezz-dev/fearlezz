@@ -545,6 +545,138 @@ pub(crate) fn a_listed_work_stands_where_its_review_says() {
     assert_eq!(pull["latest"]["head"], head.as_str(), "{pull:#}");
 }
 
+/// A listed work whose newest run is a local one says that CI failed its newest head, for more than
+/// what it weakens, and stands where that run does all the same; a push ends it.
+pub(crate) fn a_listed_local_run_says_that_ci_failed_the_newest_head() {
+    let reader = sign_in("reader-code", "/");
+    let shown = |number: u64, ready: &dyn Fn(&Value) -> bool| {
+        eventually(|| {
+            let all = listing(&reader);
+            let pull = listed(&all, &format!("/owner/listing/pull/{number}")).clone();
+            ready(&pull)
+                .then(|| pull.clone())
+                .ok_or(format!("{pull:#}"))
+        })
+    };
+    let failed = |pull: &Value| pull["ci_failed"] == true;
+    let silent = |pull: &Value| pull.get("ci_failed").is_none();
+    // A failed check, one beside a weakening, and a weakening alone.
+    let cases = [
+        (411, "failed", json!({}), true),
+        (412, "failed", weakened(), true),
+        (413, "passed", weakened(), false),
+    ];
+    for (number, outcome, more, says) in &cases {
+        let head = commit(&format!("l{number}"));
+        let branch = format!("list/ci-failed-{number}");
+        let answer = webhook(
+            "pull_request",
+            &listing_pull("opened", *number, &branch, &head),
+        );
+        assert_eq!(answer.status, 202, "{}", answer.text());
+        let ci = Job::pull("owner/listing", *number, &branch).at(&head, *number);
+        let run = ci.open(&["tests"]);
+        let answer = ci.close_with(&run.id, &[entry("tests", outcome)], &[], &[], more);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        // CI's own run says it itself.
+        let before = shown(*number, &|pull| pull["latest"]["state"] == "done");
+        assert!(silent(&before), "{before:#}");
+
+        let local = Job::local("owner/listing", &branch, &cli_token("writer")).at(&head, 0);
+        let run = local.open(&["tests"]);
+        let going = shown(*number, &|pull| pull["latest"]["source"]["kind"] == "local");
+        assert_eq!(failed(&going), *says, "{going:#}");
+        assert_eq!(going["standing"], "running", "{going:#}");
+        let answer = local.done(&run.id, &[entry("tests", "passed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let done = shown(*number, &|pull| pull["latest"]["state"] == "done");
+        assert_eq!(failed(&done), *says, "{done:#}");
+        let stands = if *more == json!({}) {
+            "passed"
+        } else {
+            "waits"
+        };
+        assert_eq!(done["standing"], stands, "{done:#}");
+        assert!(done["seq"].as_u64() > before["seq"].as_u64(), "{done:#}");
+    }
+
+    // A push no CI proved yet: the failure was an older head's.
+    let next = commit("m411");
+    let answer = webhook(
+        "pull_request",
+        &listing_pull("synchronize", 411, "list/ci-failed-411", &next),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.text());
+    let pushed = shown(411, &silent);
+    assert_eq!(pushed["latest"]["source"]["kind"], "local", "{pushed:#}");
+}
+
+/// CI may fail the newest head only after a local run of it opened. The row says so from then on,
+/// whether that run still goes or passed already, and stands as it did in everything else.
+pub(crate) fn a_listed_local_run_says_that_ci_failed_since_it_opened() {
+    let reader = sign_in("reader-code", "/");
+    for (number, passes_first) in [(414, false), (415, true)] {
+        let head = commit(&format!("l{number}"));
+        let branch = format!("list/ci-fails-later-{number}");
+        let path = format!("/owner/listing/pull/{number}");
+        let shown = |ready: &dyn Fn(&Value) -> bool| {
+            eventually(|| {
+                let all = listing(&reader);
+                let pull = listed(&all, &path).clone();
+                ready(&pull)
+                    .then(|| pull.clone())
+                    .ok_or(format!("{pull:#}"))
+            })
+        };
+        let stands = |pull: &Value| {
+            [
+                "latest", "standing", "word", "waits", "pictures", "notes", "weakened", "conflict",
+            ]
+            .map(|field| pull[field].clone())
+        };
+        let answer = webhook(
+            "pull_request",
+            &listing_pull("opened", number, &branch, &head),
+        );
+        assert_eq!(answer.status, 202, "{}", answer.text());
+        // CI's run opens first and still goes when the local one opens.
+        let ci = Job::pull("owner/listing", number, &branch).at(&head, number);
+        let proof = ci.open(&["tests"]);
+        let local = Job::local("owner/listing", &branch, &cli_token("writer")).at(&head, 0);
+        let run = local.open(&["tests"]);
+        let pass = || {
+            let answer = local.done(&run.id, &[entry("tests", "passed")], &[]);
+            assert_eq!(answer.status, 200, "{}", answer.text());
+            shown(&|pull| pull["latest"]["state"] == "done")
+        };
+        let before = if passes_first {
+            pass()
+        } else {
+            shown(&|pull| pull["latest"]["source"]["kind"] == "local")
+        };
+        assert_eq!(before["latest"]["source"]["kind"], "local", "{before:#}");
+        let standing = if passes_first { "passed" } else { "running" };
+        assert_eq!(before["standing"], standing, "{before:#}");
+        assert!(before.get("ci_failed").is_none(), "{before:#}");
+
+        let answer = ci.done(&proof.id, &[entry("tests", "failed")], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        let failed = shown(&|pull| pull["ci_failed"] == true);
+        assert_eq!(stands(&failed), stands(&before), "{failed:#}");
+        assert!(
+            failed["seq"].as_u64() > before["seq"].as_u64(),
+            "{failed:#}"
+        );
+
+        if !passes_first {
+            let passed = pass();
+            assert_eq!(passed["ci_failed"], true, "{passed:#}");
+            assert_eq!(passed["latest"]["source"]["kind"], "local", "{passed:#}");
+            assert_eq!(passed["standing"], "passed", "{passed:#}");
+        }
+    }
+}
+
 /// The repository page holds its listing inline, so it draws without asking the host again; a
 /// pull request's title is anyone's words, so nothing in it ends the block or opens a tag.
 pub(crate) fn the_repository_page_draws_with_its_listing_inline() {

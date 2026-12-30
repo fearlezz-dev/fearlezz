@@ -11,7 +11,15 @@ import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled, show } from "./host";
 import { limits, noted } from "./limits";
 import { SPACE_MOVES, holdSpace } from "./space";
-import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
+import {
+  ADMIN,
+  ADMIN_STATES,
+  REPOSITORY,
+  REPOSITORY_PATH,
+  REPOSITORY_STATES,
+  WORK,
+  WRITER,
+} from "./states";
 
 const THEMES = ["light", "dark"] as const;
 
@@ -263,6 +271,76 @@ test("a local run of the default branch says only that, passed or failed, where 
   await stills(page, "repository/local-run");
 });
 
+for (const who of ["someone signed out", "someone signed in"]) test(`Open work tells a local run from CI's for ${who}`, async ({ page }) => {
+  const world = REPOSITORY_STATES.works!;
+  const live = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const work = live.works.find((w) => w.latest?.source.kind === "local")!;
+  const latest = work.latest!;
+  const ci = live.works[0]!.latest!.source;
+  const one = (n: number, more: Partial<Listed>): Listed => ({ ...work, path: `${work.path}-${n}`, work: { ...work.work, branch: `${work.work.branch}-${n}` }, ...more });
+  const passed = one(1, { standing: "passed", word: "passed" });
+  const conflicts = one(2, { standing: "passed", word: "passed", conflict: "main" });
+  const proven = one(3, { standing: "passed", word: "passed", latest: { ...latest, source: ci } });
+  const failed = one(4, { standing: "failed", word: "failed", latest: { ...latest, failed: 2 } });
+  const waits = one(5, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1 });
+  const stopped = one(6, { standing: "cancelled", word: "stopped", latest: { ...latest, state: "cancelled" } });
+  const running = one(7, { standing: "running", word: "running", latest: { ...latest, state: "running" } });
+  const broken = one(8, { standing: "failed", word: "failed", latest: { ...latest, source: ci, failed: 2 } });
+  const both = one(9, { standing: "waits", word: "waits for a person", waits: ["3 pictures to look at", "1 open note"], pictures: 3, notes: 1, conflict: "main" });
+  const look = one(10, { standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: { ...latest, source: ci } });
+  const far = one(11, { ...both, path: `${work.path}-11`, work: { ...work.work, branch: `${work.work.branch}-11` }, conflict: "release/2026-12-hotfixes" });
+  const works = [passed, conflicts, proven, failed, waits, stopped, running, broken, both, look, far];
+  const at = (w: Listed) => page.locator(`.rp-work[data-listed="${w.path}"]`);
+  const mark = (w: Listed) => at(w).locator(".rp-end > .bp-mark");
+
+  await show(page, REPOSITORY_PATH, { ...world, ...(who === "someone signed in" ? { viewer: WRITER } : {}), live: { ...live, works: [...live.works.filter((w) => w.work.branch === live.main), ...works] } });
+  for (const w of [passed, conflicts]) {
+    await expect(mark(w)).toHaveText("local run");
+    await expect(mark(w)).toHaveClass(/bp-mark-quiet/);
+    await expect(mark(w)).not.toHaveClass(/is-ok/);
+    await expect(at(w)).toHaveAttribute("data-state", "local");
+    await expect(at(w)).not.toContainText("passed");
+  }
+  await expect(at(conflicts)).toContainText("conflicts with main");
+  await expect(mark(proven)).toHaveText("passed");
+  await expect(mark(proven)).toHaveClass(/bp-mark-strong is-ok/);
+  await expect(at(proven)).toHaveAttribute("data-state", "passed");
+  // One that needs action still does, drawn as strongly, with the word that it is a local run's.
+  await expect(mark(failed)).toHaveText("local run failed");
+  await expect(mark(stopped)).toHaveText("local run stopped");
+  for (const w of [failed, stopped, broken]) await expect(mark(w)).toHaveClass(/bp-mark-strong/);
+  await expect(mark(running)).toHaveText("runs locally");
+  await expect(mark(broken)).toHaveText("failed");
+  // What waits stays said, with beside it that the run it stands on is a local one; CI's says no more.
+  for (const w of [waits, both, look, far]) await expect(mark(w)).toHaveText("waits for a person");
+  for (const w of [waits, both, far]) await expect(at(w).locator(".rp-local")).toHaveText("local run");
+  await expect(at(both)).toContainText("conflicts with main");
+  for (const w of works.filter((w) => ![waits, both, far].includes(w))) await expect(at(w).locator(".rp-local")).toHaveCount(0);
+  await expect(page.locator('[data-guide] [data-step="change"] .rp-why')).toHaveText("1 open note, newest run is local");
+  // They stay in their groups: what waits, then what failed or conflicts, then the rest.
+  expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-listed")))).toEqual(
+    [waits, both, look, far, conflicts, failed, stopped, broken, running, passed, proven].map((w) => w.path),
+  );
+  if (who === "someone signed in") await stills(page, "repository/local-work");
+  // Each mark lies whole in its row, also just above a phone's width and on a short and narrow one.
+  for (const [width, height] of [[1024, 768], [800, 600], [721, 600], [412, 839], [360, 568], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    // A base with a long name leaves a phone's row little of the title, so only the wider ones have it.
+    for (const w of works.filter((w) => width > 720 || w !== far)) for (const label of await at(w).locator(".rp-end .bp-mark").all()) {
+      const [row, said] = [(await at(w).boundingBox())!, (await label.boundingBox())!];
+      expect(said.x, `${w.word} at ${width}`).toBeGreaterThanOrEqual(row.x);
+      expect(said.x + said.width, `${w.word} at ${width}`).toBeLessThanOrEqual(row.x + row.width);
+      expect(said.height, `${w.word} on one line at ${width}`).toBeLessThan(32);
+      const name = (await at(w).locator(".rp-name").boundingBox())!;
+      const apart = said.x >= name.x + name.width || said.y >= name.y + name.height || said.y + said.height <= name.y;
+      expect(apart, `${w.word} beside its name at ${width}`).toBe(true);
+      expect(name.width, `title of ${w.path} at ${width}`).toBeGreaterThan(80);
+      const detail = await at(w).locator(".rp-detail").boundingBox();
+      if (detail) expect(said.x, `${w.word} clear of what waits at ${width}`).toBeGreaterThanOrEqual(detail.x + detail.width);
+    }
+  }
+});
+
 test("a change CI left failed is not passed over once a local run of it passed", async ({ page }) => {
   const world = REPOSITORY_STATES["no-open"]!;
   const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
@@ -277,10 +355,105 @@ test("a change CI left failed is not passed over once a local run of it passed",
 
   now(main.seq + 1, "failed", main.latest!.source);
   await expect(guide.locator('[data-step="change"]')).toContainText("fix: red");
-  // The host lists a work by its newest run, so CI's failure is no longer in what it says.
+  // Sent without `ci_failed`, as by an older host or one that does not know of CI's failure.
   now(main.seq + 2, "passed", { kind: "local", login: "mara" });
   await expect(guide.locator('[data-step="change"]')).toHaveCount(0);
   await expect(guide).toContainText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
+});
+
+test("a CI failure behind a newer local run is said live, and moves nothing", async ({ page }) => {
+  const world = { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES["all-clear"]!.admin! };
+  const main = (world.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;
+  const guide = page.locator("[data-guide]");
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  await expect(guide.locator("p")).toHaveText("No change needs action.");
+  const local = { ...main.latest!, source: { kind: "local", login: "mara" } } as const;
+  let seq = main.seq;
+  const send = (n: number, more: Partial<Listed>) =>
+    socket.send({ kind: "work", ...main, work: { ...main.work, branch: `fix/${n}`, pull: { number: n, title: `fix: ${n}` } }, path: `${REPOSITORY_PATH}/pull/${n}`, latest: local, ...more, seq: ++seq });
+  const row = (n: number) => page.locator(`.rp-work[data-listed="${REPOSITORY_PATH}/pull/${n}"]`);
+  const marks = (n: number) => row(n).locator(".rp-end .bp-mark");
+  const sum = page.locator('[data-section="work"] .rp-sum');
+  const one = "CI failed on 1 open pull request whose newest run is a local one.";
+
+  // As an older host sends it: whether CI passes is not known.
+  send(7, {});
+  await expect(marks(7)).toHaveText(["local run"]);
+  await expect(guide.locator("p")).toHaveText("No change needs action. The newest run of 1 open pull request is a local one, so whether it passes in CI is not known here.");
+  const counted = await sum.textContent();
+  send(7, { ci_failed: true });
+  await expect(marks(7)).toHaveText(["local run", "CI failed"]);
+  await expect(guide.locator("p")).toHaveText(one);
+  expect(await steps(page)).toEqual([]);
+  await expect(sum).toHaveText(counted!);
+  await expect(row(7)).toHaveAttribute("data-state", "local");
+  // Beside one where it is not known, and one that waits, which says it in its step alone.
+  send(8, {});
+  await expect(guide.locator("p")).toHaveText(`${one} The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.`);
+  send(9, { ci_failed: true, standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, conflict: "release/2026-12-hotfixes" });
+  await expect(marks(9)).toHaveText(["local run", "waits for a person", "CI failed", "conflicts with release/2026-12-hotfixes"]);
+  await expect(guide.locator('[data-step="change"] .rp-why')).toHaveText("1 open note, conflicts with release/2026-12-hotfixes, newest run is local, CI failed");
+  expect(await steps(page)).toEqual(["change"]);
+  await expect(guide.locator("[data-part]")).toHaveText(`CI also failed on 1 other open pull request whose newest run is a local one. The newest run of 1 other open pull request is a local one, so whether it passes in CI is not known here.`);
+  // It is not moved up: it stays below the one that changed last.
+  expect(await page.locator(".rp-work").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-work")))).toEqual(["fix/9", "fix/8", "fix/7"]);
+  await stills(page, "repository/ci-failed");
+  // Each label lies whole in its row at every width, clear of the title.
+  for (const width of [1024, 721, 412, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const n of [7, 9]) for (const label of await marks(n).all()) {
+      const [box, said, name] = [(await row(n).boundingBox())!, (await label.boundingBox())!, (await row(n).locator(".rp-name").boundingBox())!];
+      expect(said.x, `in its row at ${width}`).toBeGreaterThanOrEqual(box.x);
+      expect(said.x + said.width, `in its row at ${width}`).toBeLessThanOrEqual(box.x + box.width);
+      expect(said.x >= name.x + name.width || said.y >= name.y + name.height || said.y + said.height <= name.y, `beside its name at ${width}`).toBe(true);
+    }
+  }
+  // CI proves it again, or a push came: nothing of it is left.
+  send(7, {});
+  await expect(marks(7)).toHaveText(["local run"]);
+  await expect(guide.locator("[data-part]")).toHaveText("The newest runs of 2 other open pull requests are local ones, so whether they pass in CI is not known here.");
+});
+
+test("an open work's label follows from a local run to CI's, and a conflict no CI ran for says only that", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const main = (world.live as Extract<Listing, { kind: "snapshot" }>).works[0]!;
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: `${REPOSITORY_PATH}/pull/7` };
+  const row = page.locator(`.rp-work[data-listed="${change.path}"]`);
+  const marks = row.locator(".rp-end .bp-mark");
+  const local = { ...main.latest!, source: { kind: "local", login: "mara" } } as const;
+  let seq = main.seq;
+  const says = async (more: Partial<Listed>, words: string[]) => {
+    socket.send({ kind: "work", ...change, ...more, seq: ++seq });
+    await expect(marks).toHaveText(words);
+  };
+  await says({ standing: "passed", word: "passed", latest: local }, ["local run"]);
+  await says({ standing: "passed", word: "passed" }, ["passed"]);
+  await says({ standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1, latest: local }, ["local run", "waits for a person"]);
+  await says({ standing: "waits", word: "waits for a person", waits: ["1 open note"], notes: 1 }, ["waits for a person"]);
+  await says({ standing: "conflict", word: "merge conflict with main", latest: { ...local, failed: 2 } }, ["merge conflict with main"]);
+  await expect(row).not.toContainText("failed");
+  await expect(page.locator('[data-guide] [data-step="change"] .rp-why')).toHaveText("merge conflict with main");
+});
+
+test("a change a local run left failed needs action, and is said to be a local run's", async ({ page }) => {
+  const world = REPOSITORY_STATES["no-open"]!;
+  const listing = world.live as Extract<Listing, { kind: "snapshot" }>;
+  const main = listing.works[0]!;
+  const step = page.locator('[data-guide] [data-step="change"]');
+  const socket = await serve(page, world);
+  await page.goto(REPOSITORY_PATH);
+  const change = { ...main, work: { ...main.work, branch: "fix/red", pull: { number: 7, title: "fix: red" } }, path: "/fearlezz-dev/fearlezz/pull/7" };
+  const failed = (seq: number, source: NonNullable<typeof main.latest>["source"]) =>
+    socket.send({ kind: "work", ...change, seq, standing: "failed", word: "failed", latest: { ...main.latest!, source, failed: 2 } });
+
+  failed(main.seq + 1, { kind: "local", login: "mara" });
+  await expect(step.locator(".rp-why")).toHaveText("local run failed");
+  await expect(step.getByRole("link")).toHaveAccessibleName("See why: fix: red");
+  failed(main.seq + 2, main.latest!.source);
+  await expect(step.locator(".rp-why")).toHaveText("failed");
 });
 
 test("the sections stay once they were shown", async ({ page }) => {

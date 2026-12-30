@@ -213,16 +213,20 @@ stands, then what needs action and six sections stacked in its one scrolling reg
 - **What needs action** (`ee/app/src/guidance.ts`) comes first, each line with the way there: the
   default branch when it failed, stopped, conflicts or waits for a person (after a local
   run only for its conflict and what waited before it, since that moves no review; beside the name it says only
-  that it is one, as `/repositories` does), the first open change that needs something with what it asks (also while a local run of
-  it goes, which moves no review; while its newest run is CI's and still going, what waits is known once
+  that it is one, as `/repositories` does), the first open change that needs something with what it asks (a local run
+  that failed or stopped is said to be one; also while a local run of it goes, which moves no
+  review; while its newest run is CI's and still going, what waits is known once
   that is done), how many more do, and what Admin holds that does not settle by itself (a stuck
   review, unless its work is counted already as stopped, whose own page says why, or a record GitHub refused; what is only owed goes out by
   itself). It reads the same listing and admin answer as the sections below, asks nothing of its
   own, and says that no change needs action only while the page is connected, with beside it that
   more works may be open than are listed, that whether the default branch or an open pull request
   that asks nothing passes in CI is not known while its newest run is a local one, or that what
-  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works). Below the steps one line
-  says when they may not be all: the same of open works and of local runs, or Admin could not be
+  waits in Admin is not known (still loading, not loaded, not signed in, or only of the 100 most active open works).
+  When it knows that CI failed on open pull requests whose newest run is a local one
+  (`ci_failed`), it says on how many, but for the first change, which says so itself, and never that no
+  change needs action; that makes none a step or part of another count. Below the steps one line
+  says when they may not be all: the same of open works, of CI and of local runs, or Admin could not be
   loaded or looks only at some. Admin is read again every
   minute while the page is seen, and when the person comes back to it, but not once a read
   somebody asked for failed, until Try again. The question to accept a weaker proof is of exactly
@@ -248,7 +252,10 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   it waits up to 10 for each thing it asks GitHub; the first read of either has no such limit. And once accepted it is not asked
   again while that proof is still shown.
   A local run on a branch without a pull request, or on the default branch while its name is not
-  known, still hides a failure CI had there without a word of it.
+  known, still hides a failure CI had there without a word of it. On a pull request that asks for
+  something, both this and Open work say that the newest run is a local one, and "CI failed" beside
+  it when the host knows it did. A merge conflict no CI ran for says only that, since there
+  is no word of CI's to miss. The work's own page has the CI run among its runs.
 
 - **1 Open work**: every open work but the default branch's, by what it asks of a person: waits
   for a look, failing (failed, stopped, or a merge conflict), running, passed (or no run yet);
@@ -266,7 +273,15 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   reads "merge conflict with `<base>`" (`events::Standing::Conflict`) until a push. A head CI did
   prove keeps its word, and says "conflicts with `<base>`" beside it (the base in `conflict`, for
   both), among the failing ones unless it waits for a person. A work whose newest run is a local run (unproven, with who ran it),
-  which never moves the review, or one with no review yet, stands where its newest run does. The
+  which never moves the review, or one with no review yet, stands where its newest run does; the row of
+  one whose local run passed is marked only "local run", never passed, or beside what waits for a
+  person, and how another went is said to be a local run's ("local run failed", "local run stopped",
+  "runs locally"). "CI failed" stands beside it when CI failed the pull request's newest head,
+  before that run opened or since: the host sets `ci_failed` (`Listed::hides_failed_ci`) only
+  while the pull request is open and the stored review is of exactly its newest head, `failed`,
+  and for more than what the change weakens (`Review::broken`). It moves the row nowhere and is
+  in no count, and ends when CI runs again or a push comes. Without it (also from an older host, or
+  a review stored before `broken`) whether CI passes is not known. `/repositories` does not show it. The
   listing and its live updates change when the review does. A pull request closed or merged
   (the `pull_request` webhook's `closed`), or a
   branch GitHub deleted, is `work.closed`, sent to its pages as the work event `closed` and
@@ -353,7 +368,9 @@ is never shown as nothing waiting. The band of every page names how many asks wa
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own
-open work; keys 1 and 2 jump between them. What waits for the person is not listed again: one
+open work; keys 1 and 2 jump between them. A newest run that is a local one is marked only as that,
+never as passed or failed, and the line under a work's title keeps what failed in it; that a work
+waits for a person or conflicts is said as ever. What waits for the person is not listed again: one
 line leads to the overview by its own count of `asks`. When GitHub did not answer about a
 repository, or some are still being found, the page says so and never says that nothing waits; a
 host that cannot answer keeps what it said before, with Try again. Signed out it is the landing.
