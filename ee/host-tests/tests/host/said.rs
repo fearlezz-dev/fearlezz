@@ -636,7 +636,11 @@ pub(crate) fn a_looks_right_settles_only_the_notes_it_was_shown() {
     assert_eq!(answer.status, 200, "{}", answer.text());
     let pressed = json!([right_showing(1, "seen", &shown)]);
     assert_eq!(ask(pressed.clone()), [0], "other words than it showed");
-    assert_eq!(open_notes(&snapshot(270))[0].1, "Much too tight");
+    assert_eq!(
+        open_notes(&snapshot(270))[0].1,
+        "Much too tight",
+        "the edit stays open"
+    );
 
     // The control: with the words it showed, the press settles it.
     let answer = notes::edit(&id, Some(&admin), &json!({ "words": "Too tight" }));
@@ -665,13 +669,21 @@ pub(crate) fn a_looks_right_takes_no_picture_from_a_note_it_was_not_shown() {
     note(&run, &admin, 0, &[1, 2]);
     let whole = open_notes(&snapshot(271));
     let none = json!([]);
-    assert_eq!(ask(json!([right_showing(1, "also", &none)])), [0]);
+    assert_eq!(
+        ask(json!([right_showing(1, "also", &none)])),
+        [0],
+        "a note it was not shown"
+    );
     assert_eq!(open_notes(&snapshot(271)), whole, "it lets go of nothing");
 
     // Shown, it lets go of the second. What the first press of an ask settles, the next no longer
     // shows: the note is settled by its own picture, and the third says it showed none.
     let shown = json!([{ "id": whole[0].0, "words": TOO_TIGHT }]);
-    assert_eq!(ask(json!([right_showing(1, "also", &shown)])), NONE);
+    assert_eq!(
+        ask(json!([right_showing(1, "also", &shown)])),
+        NONE,
+        "the note it was shown"
+    );
     assert_eq!(
         open_notes(&snapshot(271))[0].2,
         [picture(0), picture(2)],
@@ -681,7 +693,7 @@ pub(crate) fn a_looks_right_takes_no_picture_from_a_note_it_was_not_shown() {
         right_showing(0, "also", &shown),
         right_showing(2, "also", &none)
     ]);
-    assert_eq!(ask(both), NONE);
+    assert_eq!(ask(both), NONE, "the first press settled it for the next");
     let now = snapshot(271);
     right_on(&now, &[picture(0), picture(1), picture(2)]);
     assert!(open_notes(&now).is_empty(), "{now:#}");
@@ -704,8 +716,12 @@ pub(crate) fn a_looks_right_settles_ones_own_note_on_its_way_but_never_others_wo
     // The page showed the writer's own note before the host had named it.
     let own = json!([{ "words": TOO_TIGHT }]);
     note(&run, &writer, 0, &[]);
-    assert_eq!(ask(json!([right_showing(0, "own", &own)])), NONE);
-    assert!(open_notes(&snapshot(272)).is_empty());
+    assert_eq!(
+        ask(json!([right_showing(0, "own", &own)])),
+        NONE,
+        "the writer's own note"
+    );
+    assert_eq!(open_notes(&snapshot(272)), [], "the own note is settled");
 
     // Another person gave it other words meanwhile, or made one in the same words.
     note(&run, &writer, 0, &[]);
@@ -715,8 +731,8 @@ pub(crate) fn a_looks_right_settles_ones_own_note_on_its_way_but_never_others_wo
     assert_eq!(answer.status, 200, "{}", answer.text());
     note(&run, &admin, 1, &[]);
     let pressed = json!([right_showing(0, "own", &own), right_showing(1, "own", &own)]);
-    assert_eq!(ask(pressed), [0, 1]);
-    assert_eq!(open_notes(&snapshot(272)).len(), 2);
+    assert_eq!(ask(pressed), [0, 1], "another person's words in both");
+    assert_eq!(open_notes(&snapshot(272)).len(), 2, "both stay open");
 }
 
 pub(crate) fn a_looks_right_and_notes_at_once_never_meet_on_a_picture() {
