@@ -412,6 +412,340 @@ fn a_finding_without_a_line_counts_when_the_change_touched_its_file() {
     assert!(out.stdout.contains("flag a.lock  CVE-1"), "{}", out.stdout);
 }
 
+/// A linter that ends with 1 and leaves one SARIF result of the rule `r` in a run that also holds
+/// `run`, read by a check with `findings`. The change adds line 5 to src/a.txt.
+fn sarif(findings: &str, result: &str, run: &str) -> Repo {
+    let report = format!(
+        r#"{{"runs":[{{{run}"results":[{{"ruleId":"r","message":{{"text":"bad"}},{result}}}]}}]}}"#
+    );
+    let config = format!(
+        "[check.lint]\nrun = '''cat report.txt; exit 1'''\nstage = \"working\"\nfindings = {findings}\n\n[lints.ruff]\nr = \"flag\"\n\n[lints.eslint]\nr = \"gate\"\n\n[lints.golangci]\nr = \"off\"\n"
+    );
+    let files = [
+        ("src/a.txt", OLD),
+        ("src/old.txt", "one\n"),
+        ("report.txt", &report),
+    ];
+    let repo = Repo::new(&config, &files);
+    // A base folder the report names is this checkout.
+    let root = repo.path("").to_string_lossy().into_owned();
+    if report.contains("ROOT") {
+        repo.write("report.txt", &report.replace("ROOT", &root));
+        repo.commit("the report");
+    }
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    repo.write("src/a.txt", &format!("{OLD}five\n"));
+    repo
+}
+
+const SARIF: &str = r#"{ read = "sarif" }"#;
+
+/// A result that names no file is on no line, so nothing says it was there before the change. One
+/// that blocks counts wherever the change is, by the level the check and the lint tables give it.
+#[test]
+fn a_sarif_result_that_blocks_and_names_no_file_fails_the_check() {
+    let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
+    let gate = r#"{ read = "sarif", level = "gate" }"#;
+    let flag = r#"{ read = "sarif", level = "flag" }"#;
+    let raised = r#"{ read = "sarif", lints = ["eslint"] }"#;
+    let lowered = r#"{ read = "sarif", lints = ["ruff"] }"#;
+    let off = r#"{ read = "sarif", lints = ["golangci"] }"#;
+    let error = r#""level":"error""#;
+    let warning = r#""level":"warning""#;
+    let logical = r#""level":"error","locations":[{"logicalLocations":[{"name":"app"}]}]"#;
+    for (findings, result, blocks) in [
+        (SARIF, error, true),
+        (SARIF, r#""level":"error","locations":[]"#, true),
+        (SARIF, logical, true),
+        // Not a list, so it names no file either.
+        (SARIF, r#""level":"error","locations":"x""#, true),
+        (gate, warning, true),
+        (raised, warning, true),
+        (everywhere, error, true),
+        (SARIF, warning, false),
+        (SARIF, r#""level":"note""#, false),
+        (flag, error, false),
+        (lowered, error, false),
+        (everywhere, warning, false),
+    ] {
+        let out = sarif(findings, result, "").fz(&["run", "lint"]);
+        assert_eq!(out.ok, !blocks, "{findings} {result}\n{}", out.stdout);
+        let said = out.stdout.contains("gate (no file)  r  bad");
+        assert_eq!(said, blocks, "{findings} {result}\n{}", out.stdout);
+    }
+    // A rule that is off is not there, so nothing explains the exit.
+    let out = sarif(off, error, "").fz(&["run", "lint"]);
+    assert!(!out.stdout.contains("(no file)"), "{}", out.stdout);
+    assert!(out.stdout.contains("exit 1"), "{}", out.stdout);
+}
+
+/// A SARIF location that names `file` at `line`.
+fn at(file: &str, line: u32) -> String {
+    format!(
+        r#"{{"physicalLocation":{{"artifactLocation":{{{file}}},"region":{{"startLine":{line}}}}}}}"#
+    )
+}
+
+/// What a run says of its base folders (`FILE` is a file, which no base may be) and its files.
+const FILES: &str = r#""originalUriBaseIds":{"SRC":{"uri":"file://ROOT/src/"},"FILE":{"uri":"file://ROOT/src/a.txt"},"TOP":{"uri":"file://ROOT/"},"HOME":{"uri":"file:///elsewhere/"}},"artifacts":[{"location":{"uri":"src/a.txt"}},{"location":{"uri":"src/old.txt"}},{"location":{"uri":"a.txt","uriBaseId":"SRC"}},{"location":{"uri":"src/gone.txt"}},{"description":{"text":"no location"}}],"#;
+
+/// The place of a result is its first location that names a file: itself, or by its index in the
+/// run's list of files, from the base folder it names.
+#[test]
+fn a_sarif_result_is_judged_at_the_first_file_it_names() {
+    let (changed, old) = (r#""uri":"src/a.txt""#, r#""uri":"src/old.txt""#);
+    let (gone, outside) = (
+        r#""uri":"src/gone.txt""#,
+        r#""uri":"file:///elsewhere/x.h""#,
+    );
+    let logical = r#"{"logicalLocations":[{"name":"app"}]}"#.to_string();
+    let index = |n: i32| format!(r#""index":{n}"#);
+    let home = r#""uri":"","uriBaseId":"HOME""#;
+    let line = Some("src/a.txt:5");
+    let none = Some("(no file)");
+    for (locations, blocks) in [
+        (vec![at(&index(0), 5)], line),
+        (vec![at(&index(0), 1)], None),
+        (vec![at(&index(1), 1)], None),
+        (vec![at(&index(2), 5)], line),
+        (vec![at(&index(2), 1)], None),
+        // Its own name goes before its index, as a tool that always writes 0 needs.
+        (vec![at(&format!("{old},{}", index(0)), 5)], None),
+        (vec![at(&format!("{changed},{}", index(1)), 5)], line),
+        (vec![at(&format!(r#""uri":"",{}"#, index(0)), 5)], line),
+        // A later location counts with its own line, and only after one that names no file.
+        (vec![logical.clone(), at(changed, 5)], line),
+        (vec![logical.clone(), at(changed, 1)], None),
+        (vec![logical.clone(), at(&index(2), 5)], line),
+        (vec![at(&index(4), 1), at(changed, 5)], line),
+        (vec![at(old, 1), at(changed, 5)], None),
+        (vec![at(outside, 5), at(changed, 5)], None),
+        // A file that is not there is no place to judge.
+        (vec![at(&index(3), 1), at(changed, 5)], line),
+        (vec![logical.clone(), at(gone, 1), at(changed, 1)], None),
+        (vec![logical.clone(), at(gone, 1)], none),
+        // A base folder outside the checkout alone is no file.
+        (vec![at(home, 5)], none),
+        (vec![at(home, 5), at(changed, 5)], line),
+        (vec![at(home, 5), at(changed, 1)], None),
+        (vec![at(&format!("{home},{}", index(0)), 5)], line),
+        (vec![at(&format!("{home},{}", index(1)), 5)], None),
+        // An index that says nothing.
+        (vec![at(&index(-1), 5)], none),
+        (vec![at(&index(4), 5)], none),
+        (vec![at(&index(9), 5)], none),
+        (vec![at(r#""index":"0""#, 5)], none),
+    ] {
+        let result = |level: &str| {
+            let locations = locations.join(",");
+            format!(r#""level":"{level}","locations":[{locations}]"#)
+        };
+        let out = sarif(SARIF, &result("error"), FILES).fz(&["run", "lint"]);
+        assert_eq!(out.ok, blocks.is_none(), "{locations:?}\n{}", out.stdout);
+        let said = blocks.is_none_or(|b| out.stdout.contains(&format!("gate {b}  r  bad")));
+        assert!(said, "{locations:?}\n{}", out.stdout);
+        // A warning never blocks, whatever it names.
+        for on in ["changed", "everywhere"] {
+            let findings = format!(r#"{{ read = "sarif", on = "{on}" }}"#);
+            let out = sarif(&findings, &result("warning"), FILES).fz(&["run", "lint"]);
+            assert!(out.ok, "{on} {locations:?}\n{}", out.stdout);
+        }
+    }
+    // The first location's own name that is no file here still blocks, as for any other tool, and
+    // no later location or index stands in for it.
+    for first in [gone.to_string(), format!("{gone},{}", index(0))] {
+        let result = format!(
+            r#""level":"warning","locations":[{},{}]"#,
+            at(&first, 1),
+            at(changed, 1)
+        );
+        let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
+        assert!(!out.ok, "{first}\n{}", out.stdout);
+        let said = "findings name src/gone.txt, which are not files";
+        assert!(out.stdout.contains(said), "{first}\n{}", out.stdout);
+    }
+    // Only SARIF may leave the file out; what a jsonl finding means is for its author to say.
+    let jsonl = r#"{"file":"","line":0,"level":"gate","message":"bad"}"#;
+    let out = printing("jsonl", jsonl).fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// A first location that names only a base folder in this checkout always blocked, a warning too, as
+/// any path that is no file here. An index or a later location never excuses that.
+#[test]
+fn a_sarif_result_that_names_only_a_folder_here_blocks_whatever_else_it_names() {
+    let (changed, old) = (r#""uri":"src/a.txt""#, r#""uri":"src/old.txt""#);
+    for folder in [
+        r#""uriBaseId":"SRC""#,
+        r#""uri":"","uriBaseId":"SRC""#,
+        r#""uri":"","uriBaseId":"SRC","index":0"#,
+        r#""uri":"","uriBaseId":"SRC","index":1"#,
+        r#""uriBaseId":"SRC","index":1"#,
+    ] {
+        for later in [vec![], vec![at(old, 1)], vec![at(changed, 5)]] {
+            for level in ["error", "warning"] {
+                let mut locations = vec![at(folder, 1)];
+                locations.extend(later.clone());
+                let result = format!(r#""level":"{level}","locations":[{}]"#, locations.join(","));
+                let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
+                assert!(!out.ok, "{result}\n{}", out.stdout);
+                let said = "findings name src, which are not files";
+                assert!(out.stdout.contains(said), "{result}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
+/// The checkout's own folder is no file, and a result that names only that is told apart from one
+/// that names none: it never takes the other's place, whatever level it has.
+#[test]
+fn a_sarif_result_without_a_file_blocks_beside_one_that_names_the_root_folder() {
+    let top = at(r#""uri":"","uriBaseId":"TOP""#, 1);
+    let home = at(r#""uri":"","uriBaseId":"HOME""#, 1);
+    for on in ["everywhere", "changed"] {
+        let raised =
+            format!(r#"{{ read = "sarif", on = "{on}", level = "flag", lints = ["eslint"] }}"#);
+        for first in [home.as_str(), ""] {
+            let two = format!(
+                r#""locations":[{first}]}},{{"ruleId":"r","message":{{"text":"top"}},"locations":[{top}]"#
+            );
+            let out = sarif(&raised, &two, FILES).fz(&["run", "lint"]);
+            assert!(!out.ok, "{on} {first}\n{}", out.stdout);
+            for said in ["gate (no file)  r  bad", "flag (no file)  findings name "] {
+                assert!(out.stdout.contains(said), "{on} {first}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
+/// A base that is a file here, which SARIF does not allow, was always the place of its result, by
+/// its line: an index or a later location never moves it.
+#[test]
+fn a_sarif_result_whose_base_is_a_file_here_stays_at_that_file() {
+    let old = at(r#""uri":"src/old.txt""#, 1);
+    let changed = at(r#""uri":"src/a.txt""#, 5);
+    let base = r#""uri":"","uriBaseId":"FILE""#;
+    for first in [base.to_string(), format!(r#"{base},"index":1"#)] {
+        for later in [&old, &changed] {
+            for (line, blocks) in [(5, true), (1, false)] {
+                let result = format!(
+                    r#""level":"error","locations":[{},{later}]"#,
+                    at(&first, line)
+                );
+                let out = sarif(SARIF, &result, FILES).fz(&["run", "lint"]);
+                assert_eq!(out.ok, !blocks, "{result}\n{}", out.stdout);
+                let said = out.stdout.contains("gate src/a.txt:5  r  bad");
+                assert_eq!(said, blocks, "{result}\n{}", out.stdout);
+            }
+        }
+    }
+}
+
+/// An older Fearlezz counted a result without a file among those on other lines, and kept only how
+/// many there were: a pass of SARIF that left any out runs once more, and no other does.
+#[test]
+fn a_stored_pass_that_may_hide_a_sarif_result_without_a_file_runs_once_more() {
+    let on = |line: u32| {
+        format!(
+            r#""locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":"src/a.txt"}},"region":{{"startLine":{line}}}}}}}]"#
+        )
+    };
+    let before = |repo: &Repo, elsewhere: Option<usize>| {
+        edit_stored(repo, |result| {
+            assert_eq!(result["readers"], 6);
+            result["readers"] = 5.into();
+            result["outcome"] = "passed".into();
+            if let Some(n) = elsewhere {
+                result["findings"] = serde_json::json!([]);
+                result["findings_elsewhere"] = n.into();
+            }
+            result.as_object_mut().unwrap().remove("why");
+        });
+    };
+
+    let repo = sarif(SARIF, r#""level":"error""#, "");
+    repo.fz(&["run", "lint"]);
+    before(&repo, Some(1));
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(out.stdout.contains("gate (no file)"), "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // An old finding on a line looks the same in what was kept. It passes again, once.
+    let repo = sarif(SARIF, &format!(r#""level":"error",{}"#, on(1)), "");
+    assert!(repo.fz(&["run", "lint"]).ok);
+    before(&repo, None);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    // A folder here is one finding of no rule, so its check's own level counts, not the one the
+    // lint table gives the result's rule. That pass left nothing out, but the folder may have taken
+    // others with it.
+    let raised = r#"{ read = "sarif", level = "flag", lints = ["eslint"] }"#;
+    let folder = at(r#""uri":"","uriBaseId":"SRC","index":0"#, 5);
+    let result = format!(r#""level":"error","locations":[{folder}]"#);
+    let promoted = sarif(raised, &result, FILES);
+    let out = promoted.fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+    let said = "flag (no file)  findings name src, which are not files";
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+    before(&promoted, None);
+    for reused in ["0 reused", "1 reused"] {
+        let out = promoted.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    // The checkout's own folder took every result without a file, or named only by its index, and
+    // the pass kept none of them, nor how many.
+    let top = at(r#""uri":"","uriBaseId":"TOP""#, 1);
+    for first in [String::new(), at(r#""index":0"#, 5)] {
+        let two = format!(
+            r#""locations":[{first}]}},{{"ruleId":"r","message":{{"text":"top"}},"locations":[{top}]"#
+        );
+        let repo = sarif(raised, &two, FILES);
+        assert!(!repo.fz(&["run", "lint"]).ok, "{first}");
+        edit_stored(&repo, |result| {
+            let found = result["findings"].as_array_mut().unwrap();
+            found.retain(|f| f["level"] == "flag");
+            assert_eq!(found.len(), 1, "{first}");
+            assert_eq!(result["findings_elsewhere"], 0, "{first}");
+        });
+        before(&repo, None);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(!out.ok, "{first}\n{}", out.stdout);
+        for wrong in ["1 reused", "unstable"] {
+            assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+        }
+    }
+
+    // One that left nothing out and lost no path hides nothing, nor does another format, whatever
+    // its tool says itself.
+    let shown = sarif(SARIF, &format!(r#""level":"warning",{}"#, on(5)), "");
+    let everywhere = r#"{ read = "sarif", on = "everywhere" }"#;
+    let all = sarif(everywhere, r#""level":"warning""#, "");
+    let jsonl = printing(
+        "jsonl",
+        r#"{"file":"src/a.txt","line":1,"level":"gate","message":"old"}"#,
+    );
+    let said = printing(
+        "jsonl",
+        r#"{"file":"","line":0,"level":"flag","message":"findings name x","anywhere":true}"#,
+    );
+    for repo in [shown, all, jsonl, said] {
+        assert!(repo.fz(&["run", "lint"]).ok);
+        before(&repo, None);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    }
+}
+
 #[test]
 fn a_finding_of_a_check_run_in_a_folder_names_the_file_there() {
     // The tool runs in sub/ and names `a.txt`; the root has an a.txt of its own, untouched.
@@ -661,6 +995,338 @@ findings = "cargo"
     assert!(out.ok, "{}", out.stdout);
 }
 
+/// A workspace whose crate `old` breaks a lint cargo fails its build on, read by cargo itself, with
+/// the build script `script` of the crate `gen` new in the change.
+fn beside_an_old_lint(script: &str) -> Repo {
+    let config = r#"
+[check.lint]
+run = "cargo check --offline --quiet --keep-going --message-format=json"
+stage = "working"
+findings = "cargo"
+"#;
+    let named = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    };
+    let repo = Repo::new(
+        config,
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"old\", \"gen\"]\nresolver = \"2\"\n",
+            ),
+            (".gitignore", "target\n"),
+            ("old/Cargo.toml", &named("old")),
+            ("old/src/lib.rs", "#![deny(dead_code)]\nfn old() {}\n"),
+            ("gen/Cargo.toml", &named("gen")),
+            ("gen/src/lib.rs", ""),
+        ],
+    );
+    repo.branch("feat/x");
+    repo.write("gen/build.rs", script);
+    repo
+}
+
+#[test]
+fn an_old_lint_never_hides_a_build_script_that_failed() {
+    for fails in [
+        "panic!(\"no schema\")",
+        // It ends well, but says so.
+        "println!(\"cargo::error=no schema\")",
+        // Cargo cannot read what it prints.
+        "println!(\"cargo::nonsense\")",
+        "println!(\"cargo::rustc-flags=-Z x\")",
+    ] {
+        let script = format!("fn main() {{\n    {fails};\n}}\n");
+        let out = beside_an_old_lint(&script).fz(&["run", "lint"]);
+        assert!(!out.ok, "{fails}: {}", out.stdout);
+        assert!(
+            out.stdout.contains("the build script of gen v0.1.0 failed"),
+            "{fails}: {}",
+            out.stdout
+        );
+    }
+    // Cargo refuses the new syntax for a crate that says it builds with an older Rust.
+    let repo = beside_an_old_lint("fn main() {\n    println!(\"cargo::rerun-if-changed=x\");\n}\n");
+    let manifest = std::fs::read_to_string(repo.path("gen/Cargo.toml")).unwrap();
+    repo.write(
+        "gen/Cargo.toml",
+        &format!("{manifest}rust-version = \"1.70\"\n"),
+    );
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("the build script of gen v0.1.0 failed"),
+        "{}",
+        out.stdout
+    );
+    // Its words are cargo's own only where cargo says them itself.
+    let words = "fn main() {\n    let words = \"error: failed to run custom build command for `gen v0.1.0`\";\n    eprintln!(\"{words}\");\n    println!(\"{words}\");\n    println!(\"cargo:warning={words}\");\n}\n";
+    let out = beside_an_old_lint(words).fz(&["run", "lint"]);
+    assert!(out.ok, "{}", out.stdout);
+}
+
+/// What cargo leaves when the old lint on `src/a.txt` fails its build: `messages` on stdout and
+/// `said` on stderr.
+fn cargo_says(messages: &[&str], said: &str) -> Repo {
+    cargo_in("sh cargo.sh", messages, said)
+}
+
+/// As [`cargo_says`], the check's command being `run`, in which `sh cargo.sh` is cargo.
+fn cargo_in(run: &str, messages: &[&str], said: &str) -> Repo {
+    let old = r#"{"reason":"compiler-message","manifest_path":"Cargo.toml","target":{"kind":["bin"]},"message":{"level":"error","message":"unwrap","code":{"code":"clippy::unwrap_used"},"spans":[{"is_primary":true,"file_name":"src/a.txt","line_start":1,"line_end":1}],"children":[]}}"#;
+    let config = format!(
+        "[check.lint]\nrun = \"\"\"{run}\"\"\"\nstage = \"working\"\nfindings = \"cargo\"\n"
+    );
+    let cargo = "cat messages.txt; cat said.txt >&2; exit 101\n";
+    let repo = Repo::new(&config, &[("src/a.txt", OLD), ("cargo.sh", cargo)]);
+    repo.branch("feat/x");
+    repo.fz(&["run", "--stage", "working", "--no-run"]);
+    let failed = r#"{"reason":"build-finished","success":false}"#;
+    let mut lines = messages.to_vec();
+    lines.extend([old, failed]);
+    repo.write("messages.txt", &format!("{}\n", lines.join("\n")));
+    repo.write("said.txt", said);
+    repo
+}
+
+const BUILT: &str = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/gen#0.1.0","target":{"kind":["custom-build"],"name":"build-script-build"}}"#;
+const RAN: &str = r#"{"reason":"build-script-executed","package_id":"path+file:///w/gen#0.1.0"}"#;
+const FINISHED: &str = r#"{"reason":"build-finished","success":true}"#;
+const BROKE: &str = "error: failed to run custom build command for `gen v0.1.0 (/w/gen)`\n";
+
+#[test]
+fn a_build_script_failed_only_when_cargo_itself_says_so() {
+    let named = |id: &str| BUILT.replace("path+file:///w/gen#0.1.0", id);
+    let mut wrong = Vec::new();
+    for (what, messages, said, fails) in [
+        (
+            "cargo said it",
+            vec![BUILT.to_owned()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "in colour",
+            vec![BUILT.to_owned()],
+            BROKE.replace("error", "\u{1b}[1m\u{1b}[91merror\u{1b}[0m"),
+            true,
+        ),
+        (
+            "after a progress bar",
+            vec![BUILT.to_owned()],
+            BROKE.replace(
+                "error",
+                "[=>  ] 1/2: gen(build)\r\u{1b}[K\u{1b}[1m\u{1b}[91merror\u{1b}[0m",
+            ),
+            true,
+        ),
+        (
+            "it logged an error",
+            vec![BUILT.to_owned()],
+            "error: gen@0.1.0: no schema\nerror: build script logged errors\n".to_owned(),
+            true,
+        ),
+        (
+            "it logged a warning",
+            vec![BUILT.to_owned()],
+            "warning: gen@0.1.0: error: no schema\n".to_owned(),
+            false,
+        ),
+        (
+            "its crate did not compile",
+            vec![BUILT.to_owned()],
+            "error: could not compile `gen` (lib) due to 1 previous error\n".to_owned(),
+            false,
+        ),
+        (
+            "a crate in a folder of another name",
+            vec![named("path+file:///w/other#gen@0.1.0")],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "as an older cargo names it",
+            vec![named("gen 0.1.0 (path+file:///w/gen)")],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "it ran for an earlier build",
+            vec![BUILT.into(), RAN.into(), FINISHED.into(), BUILT.into()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "it ran once of twice",
+            vec![BUILT.into(), BUILT.into(), RAN.into()],
+            BROKE.to_owned(),
+            true,
+        ),
+        (
+            "only the old lint",
+            vec![BUILT.into(), RAN.into()],
+            String::new(),
+            false,
+        ),
+        // Cargo skipped it once the lint had failed, and says nothing of it.
+        ("never run", vec![BUILT.into()], String::new(), false),
+        (
+            "quoted and indented",
+            vec![BUILT.into()],
+            format!("  {BROKE}"),
+            false,
+        ),
+        (
+            "within a line",
+            vec![BUILT.into()],
+            format!("note: {BROKE}"),
+            false,
+        ),
+        (
+            "it ran",
+            vec![BUILT.into(), RAN.into()],
+            BROKE.to_owned(),
+            false,
+        ),
+        ("no such script", vec![], BROKE.to_owned(), false),
+        (
+            "another version",
+            vec![BUILT.into()],
+            BROKE.replace("0.1.0", "0.2.0"),
+            false,
+        ),
+        (
+            "another crate",
+            vec![named("path+file:///w/regen#0.1.0")],
+            BROKE.to_owned(),
+            false,
+        ),
+        (
+            "an earlier build, which ended well",
+            vec![BUILT.into(), FINISHED.into()],
+            BROKE.to_owned(),
+            false,
+        ),
+    ] {
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        let out = cargo_says(&messages, &said).fz(&["run", "lint"]);
+        let named = out.stdout.contains("the build script of gen v0.1.0 failed");
+        if out.ok == fails || named != fails {
+            wrong.push(format!("{what}: {}", out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An older Fearlezz passed a build script that failed beside an old lint, so only a pass of cargo's
+/// findings that ended badly runs once more.
+#[test]
+fn a_stored_pass_that_may_hide_a_failed_build_script_runs_once_more() {
+    let before = |result: &mut serde_json::Value| {
+        result["outcome"] = "passed".into();
+        result["readers"] = 3.into();
+        result.as_object_mut().unwrap().remove("why");
+    };
+    let repo = cargo_says(&[BUILT], BROKE);
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // One that passes again is kept from then on.
+    let repo = cargo_says(&[], "");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    // Nothing hides in one whose cargo ended well, in another tool's or in a test report.
+    let ended_well = printing("cargo", &format!("{FINISHED}\n"));
+    let junit = "echo '<testsuite><testcase name=\"a\"/></testsuite>' > \"$FEARLEZZ_OUT/junit.xml\"\nexit 1";
+    let tested = reporting(junit, "\"jsonl\"\ntests = \"junit\"");
+    for repo in [ended_well, reporting("exit 1", "\"jsonl\""), tested] {
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, before);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{}", out.stdout);
+    }
+}
+
+/// An exit after joined commands that keeps cargo's own hides neither what cargo kept from running
+/// nor its build script that failed.
+#[test]
+fn cargo_before_an_exit_hides_neither_a_joined_command_nor_a_build_script() {
+    let script = "the build script of gen v0.1.0 failed";
+    let own = "a check of its own";
+    for exit in ["exit", "exit $?", "exit 101"] {
+        for (run, messages, said, why) in [
+            ("test -e said.txt && sh cargo.sh", vec![], "", None),
+            ("sh cargo.sh && touch ran", vec![], "", Some(own)),
+            (
+                "test -e said.txt && sh cargo.sh",
+                vec![BUILT],
+                BROKE,
+                Some(script),
+            ),
+            ("sh cargo.sh && touch ran", vec![BUILT], BROKE, Some(script)),
+        ] {
+            let run = format!("{run} || {exit}");
+            let out = cargo_in(&run, &messages, said).fz(&["run", "lint"]);
+            assert_eq!(out.ok, why.is_none(), "{run}\n{}", out.stdout);
+            assert!(
+                out.stdout.contains(why.unwrap_or("")),
+                "{run}\n{}",
+                out.stdout
+            );
+        }
+    }
+    // Cargo does not end with 1 for a problem, so no finding ever explained that.
+    let out = cargo_in("test -e said.txt && sh cargo.sh || exit 1", &[], "").fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+}
+
+/// A pass from when cargo's builds were read as now may still hide a joined command before an exit,
+/// though it says its joined commands were judged; one of cargo alone does not.
+#[test]
+fn a_stored_pass_of_cargo_before_an_exit_needs_the_newer_reader() {
+    for (run, readers, stands) in [
+        ("sh cargo.sh && touch ran || exit $?", 4, false),
+        ("sh cargo.sh && touch ran || exit $?", 5, true),
+        ("sh cargo.sh && touch ran || exit", 4, false),
+        ("sh cargo.sh && touch ran || exit 101", 4, false),
+        ("sh cargo.sh", 4, true),
+        ("sh cargo.sh", 3, false),
+        ("test -e said.txt && sh cargo.sh", 4, true),
+    ] {
+        let repo = cargo_in(run, &[], "");
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, |result| {
+            assert_eq!(result["exit_code"], 101, "{run}");
+            assert_eq!(result["joined_judged"], true, "{run}");
+            assert_eq!(result["readers"], 6, "{run}");
+            result["outcome"] = "passed".into();
+            result["readers"] = readers.into();
+            result.as_object_mut().unwrap().remove("why");
+        });
+        let out = repo.fz(&["run", "lint"]);
+        let reused = if stands { "1 reused" } else { "0 reused" };
+        assert!(
+            out.stdout.contains(reused),
+            "{run} {readers}\n{}",
+            out.stdout
+        );
+        // Only the one that hid something fails when it runs once more.
+        let hid = run.contains("touch ran") && !stands;
+        assert_eq!(out.ok, !hid, "{run} {readers}\n{}", out.stdout);
+    }
+}
+
 #[test]
 fn a_finding_does_not_excuse_stale_generated_files() {
     for exit in ["exit 0", "exit 1"] {
@@ -905,6 +1571,109 @@ fn commands_joined_before_the_linter_leave_its_old_findings_passing() {
     // No findings: the exit alone says how it went.
     assert!(joined("true && true", "sarif").ok);
     assert!(!joined("true && false", "sarif").ok);
+}
+
+/// A plain `|| exit 1` at the end only hands a failure on, so it hides no more than its absence.
+#[test]
+fn an_exit_after_joined_commands_never_hides_one_that_did_not_run_or_failed() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        // The linter's old finding keeps the other from running.
+        "lint && touch ran || exit 1".to_string(),
+        format!("lint {out} && touch ran || exit 1"),
+        format!("lint {out} && touch ran || exit"),
+        format!("lint {out} && touch ran || exit $?"),
+        format!("lint {out} && touch ran ||\n  # or else\n  exit 1;"),
+        format!("lint {out} && touch ran && echo ok || exit 1"),
+        format!("lint {out} && touch ran || exit 1 && echo ok"),
+        format!("(cd sub && lint {out} && touch ran || exit 1)"),
+        format!("lint {out} && {{ touch ran && touch more; }} || exit 1"),
+        format!("warn {out} && {{ lint {out} && touch ran; }} || exit 1"),
+        format!("warn {out} && {{ lint {out} && touch ran || exit 1; }}"),
+        // It ran, and it is what failed.
+        "warn && false || exit 1".to_string(),
+        format!("warn {out} && false || exit 1"),
+        format!("warn {out} && sh -c 'exit 2' || exit 1"),
+    ] {
+        let out = joined(&run, "sarif");
+        if out.ok || !out.stdout.contains("a check of its own") {
+            wrong.push(format!("{run}\n{}", out.stdout));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_exit_after_the_linter_leaves_its_old_findings_passing() {
+    let out = r#""$FEARLEZZ_OUT/findings.sarif""#;
+    let mut wrong = Vec::new();
+    for run in [
+        "lint || exit 1".to_string(),
+        "cd sub && lint || exit 1".to_string(),
+        format!("cd sub && lint {out} || exit 1"),
+        format!("(cd sub && lint {out} || exit $?)"),
+        format!("warn {out} && lint {out} || exit 1"),
+        format!("lint {out} && echo 'no problems' || exit 1"),
+        format!("lint {out} || exit 1 && echo ok"),
+        format!("echo 'a && b || exit 1' >&2 && lint {out} || exit 1"),
+        // Nothing failed.
+        format!("warn {out} && touch ran || exit 1"),
+        // Another command stands in, and what it says counts.
+        format!("test -e none && touch ran || lint {out}"),
+        format!("lint {out} && touch ran || true"),
+        format!("lint {out} && touch ran || exit 0"),
+    ] {
+        let out = joined(&run, "sarif");
+        if !out.ok {
+            wrong.push(format!("{run}\n{}{}", out.stdout, out.stderr));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An older Fearlezz passed a joined command that never ran before an `|| exit 1`, so only a pass
+/// of such a check that ended badly runs once more.
+#[test]
+fn a_stored_pass_that_may_hide_a_command_before_an_exit_runs_once_more() {
+    let before = |result: &mut serde_json::Value| {
+        result["outcome"] = "passed".into();
+        result["readers"] = 4.into();
+        result.as_object_mut().unwrap().remove("why");
+        assert_eq!(result["joined_judged"], true);
+    };
+    let repo = joining("lint && touch ran || exit 1", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    let out = repo.fz(&["run", "lint"]);
+    assert!(!out.ok, "{}", out.stdout);
+    for wrong in ["1 reused", "unstable"] {
+        assert!(!out.stdout.contains(wrong), "{wrong}\n{}", out.stdout);
+    }
+
+    // One that passes again is kept from then on.
+    let repo = joining("cd sub && lint || exit 1", "yamllint");
+    repo.fz(&["run", "lint"]);
+    edit_stored(&repo, before);
+    for reused in ["0 reused", "1 reused"] {
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.ok, "{}", out.stdout);
+        assert!(out.stdout.contains(reused), "{reused}\n{}", out.stdout);
+    }
+
+    for run in [
+        // It ended well.
+        "warn && test -e src/a.txt || exit 1",
+        // Judged as before: no exit after it, or nothing joined before that.
+        "cd sub && lint",
+        "lint || exit 1",
+    ] {
+        let repo = joining(run, "yamllint");
+        repo.fz(&["run", "lint"]);
+        edit_stored(&repo, before);
+        let out = repo.fz(&["run", "lint"]);
+        assert!(out.stdout.contains("1 reused"), "{run}\n{}", out.stdout);
+    }
 }
 
 #[test]

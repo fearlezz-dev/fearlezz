@@ -83,6 +83,15 @@ pub(crate) fn may_hide(check: &Check, exit: Option<i32>) -> bool {
             .is_some_and(|step| last(step).is_some())
 }
 
+/// Whether the last joined command of `check` is only found since an `|| exit 1` after it is read,
+/// which the first of [`crate::read::READERS`] to do so tells apart.
+pub(crate) fn exits_after(check: &Check) -> bool {
+    check.command.steps.last().is_some_and(|step| {
+        let now = last(step);
+        now.is_some() && now != last_joined(step, false)
+    })
+}
+
 /// What was written to `path` after its first `length` bytes; None when nobody can read it.
 fn since(path: &Path, length: u64) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
@@ -195,8 +204,14 @@ impl List {
 /// is the script's when it runs: the place just after its `&&`. None when there is none, and
 /// for what this does not read: here documents, `[[ ]]`, `(( ))`, `$'...'`, functions, `case`,
 /// commands joined inside `if`, `for` or `while`, or with one, and what the mark would change: a
-/// script that reads `$_` or `PIPESTATUS`.
+/// script that reads `$_` or `PIPESTATUS`. A plain `|| exit 1` after a command only hands its
+/// failure on, so it reads as if it was not there.
 fn last(script: &str) -> Option<usize> {
+    last_joined(script, true)
+}
+
+/// As [`last`]; an `|| exit 1` is a command that stands in, as any other, unless it `reads_exits`.
+fn last_joined(script: &str, reads_exits: bool) -> Option<usize> {
     if reads_the_command_before(script) {
         return None;
     }
@@ -229,6 +244,9 @@ fn last(script: &str) -> Option<usize> {
                 list.end();
                 first = true;
                 i += 1;
+            }
+            b'|' if reads_exits && next == Some(b'|') && failing_exit(script, i + 2).is_some() => {
+                i = failing_exit(script, i + 2)?;
             }
             b'|' => {
                 let command = list.command();
@@ -293,6 +311,40 @@ fn last(script: &str) -> Option<usize> {
         return None;
     };
     list.last()
+}
+
+/// Where the command at `i`, just after an `||`, ends when it is a plain `exit` that hands the
+/// failure before it on: with no code, `$?` or one from 1 to 255, and nothing joined to it but by
+/// `&&`, which never runs after it.
+fn failing_exit(script: &str, i: usize) -> Option<usize> {
+    let text = script.as_bytes();
+    let start = blank(text, i, true);
+    let end = word(text, start)?;
+    if script.get(start..end)? != "exit" {
+        return None;
+    }
+    let start = blank(text, end, false);
+    let code_end = word(text, start)?;
+    let code = script.get(start..code_end)?;
+    let fails = matches!(code, "" | "$?" | "\"$?\"") || code.parse::<u8>().is_ok_and(|c| c != 0);
+    let after = text.get(blank(text, code_end, false)..)?;
+    let ends =
+        matches!(after.first(), None | Some(b'\n' | b';' | b')')) || after.starts_with(b"&&");
+    (fails && ends).then_some(code_end)
+}
+
+/// Where what is no command ends from `i` on: blanks, comments and, over `lines`, line ends.
+fn blank(text: &[u8], mut i: usize, lines: bool) -> usize {
+    while let Some(c) = text.get(i) {
+        i += match c {
+            b' ' | b'\t' | b'\r' => 1,
+            b'\n' if lines => 1,
+            b'\\' if text.get(i + 1) == Some(&b'\n') => 2,
+            b'#' => text.iter().skip(i).take_while(|c| **c != b'\n').count(),
+            _ => break,
+        };
+    }
+    i
 }
 
 /// Whether `script` reads what the shell keeps of the command just before: `$_`, `PIPESTATUS`.
@@ -428,6 +480,21 @@ mod tests {
             "a && cd b &&@ c",
             "a \"$(b lowercase c)\" &&@ d",
             "a é &&@ ü",
+            "a &&@ b || exit 1",
+            "a &&@ b||exit",
+            "a &&@ b || exit $?;",
+            "a &&@ b || exit \"$?\" # or else",
+            "a &&@ b || # or else\n\n  exit \\\n 255\n",
+            "a &&@ b && echo ok || exit 1",
+            "a &&@ b || exit 1 && echo ok",
+            "a || exit 1 &&@ b",
+            "a &&@ b | c || exit 1",
+            "(a &&@ b || exit 1)",
+            "(a &&@ b) || exit 1",
+            "a && { b &&@ c; } || exit 1",
+            "a && { b &&@ c || exit 1; }",
+            "cd a || exit 1; b &&@ c || exit 1",
+            "a 'b || exit 1' &&@ c || exit 1",
         ] {
             let script = marked.replace('@', "");
             assert_eq!(last(&script), marked.find('@'), "{marked}");
@@ -468,6 +535,26 @@ mod tests {
             "a && b)",
             "(a && b",
             "a $'\\'' && b",
+            "a || exit 1",
+            "a && echo ok || exit 1",
+            "a && b || exit 0",
+            "a && b || exit 256",
+            "a && b || exit $c",
+            "a && b || exit 1 2>f",
+            "a && b || exit 1 >f",
+            "a && b || exit 1 | c",
+            "a && b || exit 1 || c",
+            "a && b || exit 1 &",
+            "a && b || exit 1 2",
+            "a && b || exits",
+            "a && b || 'exit' 1",
+            "a && b || c || exit 1",
+            "a && b || (exit 1)",
+            "a && b || { c; exit 1; }",
+            "a && b || exit 1; c",
+            "a && b || exit 1\nc",
+            "a; c=$?; b && exit $c || exit 1",
+            "if a && b || exit 1; then c; fi",
         ] {
             assert_eq!(last(script), None, "{script}");
         }

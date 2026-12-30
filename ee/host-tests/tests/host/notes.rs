@@ -941,7 +941,7 @@ pub(crate) fn a_note_takes_back_the_looks_right_on_its_picture() {
 }
 
 /// Edits note `id` as the page does: `PATCH` with the session `cookie`.
-fn edit(id: &str, cookie: Option<&str>, body: &Value) -> Answer {
+pub(crate) fn edit(id: &str, cookie: Option<&str>, body: &Value) -> Answer {
     let origin = world().worker.url.clone();
     let mut all: Vec<(&str, &str)> =
         vec![("Origin", &origin), ("Content-Type", "application/json")];

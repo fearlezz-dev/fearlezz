@@ -223,6 +223,12 @@ pub async fn open(mut req: Request, env: &Env, config: &Config) -> Answer {
             sha,
         ],
     )];
+    // Again with the run: the room may have kept meanwhile that the branch was gone, as GitHub said
+    // before it was pushed again (`reconcile::observe`), and never asks about a branch that is.
+    statements.push(Statement::new(
+        "UPDATE works SET gone = NULL WHERE id = ?1",
+        [work.id.as_str().into()],
+    ));
     for (position, check) in planned.iter().enumerate() {
         statements.push(Statement::new(
             "INSERT INTO checks (run, id, position) VALUES (?1, ?2, ?3)",

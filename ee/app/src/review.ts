@@ -5,7 +5,7 @@
 import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, Weakening, WorkChange } from "./proof";
 import { type Shown, isFilm, picturesOf } from "./pictures";
 import { post, refusal } from "./api";
-import { notesOn } from "./notes";
+import { notesOn, notesSeen } from "./notes";
 import { hoping, saidRight } from "./hopes";
 import { type Refusals, tell } from "./line";
 import { short } from "./short";
@@ -210,8 +210,9 @@ export type Refused = { shown: Shown; error: string };
 
 /** Says pictures `list` of CI run `run` look right, as `by`, all shown at once with the open notes made
  * on them resolved and the others on them letting go of them. Those the host refused, which then
- * stand as they did. With `rest` they are everything that was left to look at, which the host
- * takes only as long as nothing else was said of them. */
+ * stand as they did: also one with a note, or words in one, that `state` does not show. With `rest`
+ * they are everything that was left to look at, which the host takes only as long as nothing else
+ * was said of them. */
 export async function looksRight(state: Snapshot, run: Run, list: readonly Shown[], by: string, rest = false): Promise<Refused[]> {
   const at = Date.now() / 1000;
   const right = (ps: readonly Shown[]) =>
@@ -222,9 +223,11 @@ export async function looksRight(state: Snapshot, run: Run, list: readonly Shown
       }),
       rest ? [] : (state.notes ?? []).filter((n) => n.state === "open"),
     );
+  // What it settles is what was there to read as it was pressed, however long it then waits.
+  const seen = notesSeen(state, run);
   const said = list.map((p): Saying => {
     const key = keyOf(run, p);
-    return { check: p.check, picture: p.picture.name, say: "looks_right", ...(key ? { key } : {}) };
+    return { check: p.check, picture: p.picture.name, say: "looks_right", ...(key ? { key } : {}), ...(rest ? {} : { notes: seen(p) }) };
   });
   return told(list, right, () => tell(run.id, said, rest));
 }

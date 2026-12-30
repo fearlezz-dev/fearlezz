@@ -197,6 +197,7 @@ async fn one(
             key: None,
             own: ask.own,
             mine: false,
+            notes: None,
         }],
         rest: false,
         id: None,
@@ -308,6 +309,8 @@ async fn take(
         };
         let (mut taken, mut refused) = (Vec::new(), Vec::new());
         let mut on = Vec::new();
+        // The notes as each saying finds them: one before it in this ask may have settled some.
+        let mut standing = open.clone();
         for (place, saying) in ask.said.iter().enumerate() {
             let named = Named {
                 check: saying.check.clone(),
@@ -325,6 +328,14 @@ async fn take(
                 .now(saying, ask.rest, &yours)
                 .and_then(|key| match &left {
                     Some(left) => left.waits(saying, &key, &open).map(|()| key),
+                    None if saying.say == Say::LooksRight
+                        && saying.unseen(&standing, login).is_some() =>
+                    {
+                        Err(format!(
+                            "a note on {} of `{}` is new or has other words since you looked; read it first",
+                            saying.picture, saying.check
+                        ))
+                    }
                     None => Ok(key),
                 });
             match fits {
@@ -334,7 +345,17 @@ async fn take(
                         check: &saying.check,
                         picture: &saying.picture,
                         key: key.clone(),
+                        read: left.is_none()
+                            && saying.say == Say::LooksRight
+                            && saying.notes.is_some(),
                     });
+                    if saying.say == Say::LooksRight {
+                        fearlezz_proof::notes::looked_right(
+                            &mut standing,
+                            &saying.check,
+                            &saying.picture,
+                        );
+                    }
                     match saying.say {
                         Say::LooksRight => taken.push(Taken::Right(Verdict {
                             check: saying.check.clone(),
@@ -370,6 +391,8 @@ async fn take(
                 }
             }
         }
+        let read = on.iter().any(|shows| shows.read);
+        let noted = NoteRead::on(&open, &on);
         let said = Said::of(taken, open);
         if said.is_empty() {
             return Ok((said, refused));
@@ -392,12 +415,12 @@ async fn take(
             wake: None,
             derive: Derive::Review,
         };
-        if left.is_none() && ask.id.is_none() {
+        if left.is_none() && ask.id.is_none() && !read {
             room::write(env, &run.work, &write).await?;
             return Ok((said, refused));
         }
         // Asked in the room, so neither a note, a verdict, a push nor a later word comes between.
-        let only = still(run, login, ask.id.as_deref(), left.as_ref(), &on)?;
+        let only = still(run, login, ask.id.as_deref(), left.as_ref(), &on, &noted)?;
         if room::write_if(env, &run.work, only, &write).await? {
             return Ok((said, refused));
         }
@@ -417,6 +440,32 @@ struct Showing<'a> {
     check: &'a str,
     picture: &'a str,
     key: String,
+    /// Whether it is said to look right by a person who read the notes on it.
+    read: bool,
+}
+
+/// An open note on a picture whose notes the person read, as it was when what they said was held
+/// against it.
+#[derive(Serialize)]
+struct NoteRead {
+    id: String,
+    words: String,
+    also: Option<String>,
+}
+
+impl NoteRead {
+    /// Those of `open` on a picture of `on` whose notes were read.
+    fn on(open: &[Note], on: &[Showing<'_>]) -> Vec<NoteRead> {
+        let read = |note: &&Note| on.iter().any(|s| s.read && note.on(s.check, s.picture));
+        open.iter()
+            .filter(read)
+            .map(|note| NoteRead {
+                id: note.id.clone(),
+                words: note.words.clone(),
+                also: notes::also_column(&note.also),
+            })
+            .collect()
+    }
 }
 
 /// What stands of a work, as far as a looks right on all that is left of it, or taking that back,
@@ -511,20 +560,30 @@ impl<'a> Left<'a> {
 }
 
 /// The query that answers a row while what `login` says in ask `id` still fits each picture `on`:
-/// they said nothing of it after that ask, and `left` holds.
+/// they said nothing of it after that ask, `left` holds, and where the notes were read, those open
+/// are among `noted` as they were.
 fn still(
     run: &RunRow,
     login: &str,
     id: Option<&str>,
     left: Option<&Left<'_>>,
     on: &[Showing<'_>],
+    noted: &[NoteRead],
 ) -> Result<Statement, Refusal> {
     let holds = left.map_or("true", Left::holds);
     Ok(Statement::new(
         format!(
             "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM overtaken o JOIN json_each(?3) s \
              ON o.check_id = json_extract(s.value, '$.check') AND o.picture = json_extract(s.value, '$.picture') \
-             WHERE o.work = ?1 AND o.login = ?4 AND o.ask = ?5) AND {holds}"
+             WHERE o.work = ?1 AND o.login = ?4 AND o.ask = ?5) \
+             AND NOT EXISTS (SELECT 1 FROM notes n JOIN json_each(?3) s \
+             ON json_extract(s.value, '$.read') AND n.check_id = json_extract(s.value, '$.check') \
+             AND (n.picture = json_extract(s.value, '$.picture') \
+             OR EXISTS (SELECT 1 FROM json_each(n.also) a WHERE a.value = json_extract(s.value, '$.picture'))) \
+             WHERE n.work = ?1 AND n.state = 'open' \
+             AND NOT EXISTS (SELECT 1 FROM json_each(?6) r WHERE json_extract(r.value, '$.id') = n.id \
+             AND json_extract(r.value, '$.words') = n.words AND json_extract(r.value, '$.also') IS n.also)) \
+             AND {holds}"
         ),
         [
             run.work.as_str().into(),
@@ -532,6 +591,7 @@ fn still(
             serde_json::to_string(on)?.into(),
             login.into(),
             id.into(),
+            serde_json::to_string(noted)?.into(),
         ],
     ))
 }
