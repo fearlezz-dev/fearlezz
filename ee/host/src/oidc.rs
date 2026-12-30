@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fearlezz_proof::events::Source;
+use fearlezz_proof::events::{Source, Turn};
 use serde::Deserialize;
 use serde_json::Value;
 use worker::{Env, Fetch, Request, Url};
@@ -29,6 +29,18 @@ pub struct Token {
     /// The attempt of a workflow run it was made in, when its claims name one: only opening and
     /// writing a run ask for it.
     pub(crate) attempt: Option<Attempt>,
+    /// Which run of its workflow it was made in, when its claims say.
+    pub(crate) turn: Option<Turn>,
+}
+
+/// Which run of its workflow the claims name: the workflow file without its ref, since one
+/// workflow counts its runs over every ref.
+fn turn(workflow_ref: &str, run_number: &Value) -> Option<Turn> {
+    let (workflow, _) = workflow_ref.split_once("@refs/")?;
+    Some(Turn {
+        workflow: workflow.to_owned(),
+        number: run_number.as_str()?.parse().ok()?,
+    })
 }
 
 /// One attempt of a workflow run, as a token names it.
@@ -130,6 +142,7 @@ pub async fn check(req: &Request, env: &Env, config: &Config) -> Result<Token, R
         event: claims.event_name,
         sha: claims.sha,
         attempt: Attempt::of(&claims.run_id, &claims.run_attempt),
+        turn: turn(&claims.workflow_ref, &claims.run_number),
     })
 }
 
@@ -159,6 +172,10 @@ struct Claims {
     run_id: Value,
     #[serde(default)]
     run_attempt: Value,
+    #[serde(default)]
+    run_number: Value,
+    #[serde(default)]
+    workflow_ref: String,
 }
 
 /// GitHub keeps its keys for months and publishes a new one before signing with it.

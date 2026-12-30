@@ -754,6 +754,11 @@ pictures: Array<ReviewPicture>,
  */
 weakened: Array<Weakening>, 
 /**
+ * The id of the run an accept is of: the newest done one that weakens something and has the
+ * word on the head ([`Word::Current`]). None when there is no such run: then nothing is offered.
+ */
+to_accept?: string | null, 
+/**
  * The accept of exactly those weakenings, once an admin gave it.
  */
 accept?: Accept | null, 
@@ -1323,6 +1328,17 @@ unshown?: Array<Item>, };
 
 export type RunState = "running" | "done" | "cancelled";
 
+export type Turn = { 
+/**
+ * The workflow file with its repository (`owner/name/.github/workflows/proof.yml`), the
+ * caller's for a reusable workflow.
+ */
+workflow: string, 
+/**
+ * Its run number (`GITHUB_RUN_NUMBER`).
+ */
+number: number, };
+
 export type Source = { "kind": "ci", 
 /**
  * The job's id in its workflow (`GITHUB_JOB`), the same for every leg of a matrix.
@@ -1364,7 +1380,12 @@ workflow?: string | null,
  * Whether it is the gate of a split proof (`fearlezz run --ci --gate`): it runs no
  * check, combines the legs' proofs, and names the plan of its attempt in `planned`.
  */
-gate?: boolean, } | { "kind": "local", 
+gate?: boolean, 
+/**
+ * Which run of its workflow it is. The host alone writes it, from the job's signed
+ * token, over whatever the job says.
+ */
+turn?: Turn | null, } | { "kind": "local", 
 /**
  * Who ran it: the login of the CLI's sign in, which the host sets from its token.
  */

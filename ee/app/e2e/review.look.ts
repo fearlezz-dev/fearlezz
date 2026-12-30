@@ -15,6 +15,41 @@ test("a verdict moves on to the next picture that waits", async ({ page }) => {
   await expect(page.locator(current)).not.toHaveAttribute("data-picture", first!);
 });
 
+test("an accept on the work's page says exactly the commit and weakenings it shows", async ({ page }) => {
+  const world = WORK["weaker-proof"]!.world;
+  await show(page, WORK_PATH, world);
+  const sent = page.waitForRequest("**/accept");
+  await page.locator("[data-accept]").first().click();
+  await page.locator("[data-accept-yes]").click();
+  const { head, weakened } = (world.live as Snapshot).review!;
+  expect(weakened.length).toBeGreaterThan(0);
+  expect((await sent).postDataJSON()).toEqual({ head, weakened });
+});
+
+test("an accept on the work's page is of the run its review names, not of whichever opened last", async ({ page }) => {
+  const world = structuredClone(WORK["weaker-proof"]!.world);
+  const live = world.live as Snapshot;
+  const named = live.runs[0]!;
+  // The gate of an older workflow run, which opened after the one that has the word.
+  live.runs = [{ ...named, id: "late" }, named];
+  live.review = { ...live.review!, to_accept: named.id };
+  await show(page, WORK_PATH, world);
+  const sent = page.waitForRequest("**/accept");
+  await page.locator("[data-accept]").first().click();
+  await page.locator("[data-accept-yes]").click();
+  expect(new URL((await sent).url()).pathname).toBe(`/api/v2/runs/${named.id}/accept`);
+});
+
+test("the work's page offers no accept while no run may be accepted", async ({ page }) => {
+  const world = structuredClone(WORK["weaker-proof"]!.world);
+  delete (world.live as Snapshot).review!.to_accept;
+  await show(page, WORK_PATH, world);
+  await expect(page.locator("[data-accept]").first()).toBeDisabled();
+  await expect(page.locator("[data-accept-none]")).toContainText("No CI run can be accepted now");
+  // Checking the work again is enough for a review from before it named a run, so that comes first.
+  await expect(page.locator("[data-accept-none]")).toContainText(/run \/check all again in Admin.*a minute.* Push again only when this stays/);
+});
+
 // The host may be on the far side of the world: what a person says shows before it answers.
 test("looks right shows at once, and a refusal takes it back", async ({ page }) => {
   await show(page, REVIEW_PATH, WORK["waits-for-you"]!.world);

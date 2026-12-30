@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { placeOf } from "../place";
 import { type Pressed, kept, leadsHome, opensPalette } from "./keys";
 
-const press = (key: string, more: Partial<Pressed> = {}): Pressed => ({ key, metaKey: false, ctrlKey: false, altKey: false, defaultPrevented: false, ...more });
+const press = (key: string, more: Partial<Pressed> = {}): Pressed => ({ key, metaKey: false, ctrlKey: false, altKey: false, defaultPrevented: false, repeat: false, ...more });
 const calm = { typing: false, covered: false };
 
 describe("slash", () => {
@@ -37,6 +37,8 @@ describe("escape", () => {
     expect(leadsHome(press("Escape"), list, { ...calm, typing: true })).toBe(false);
     expect(leadsHome(press("Escape", { defaultPrevented: true }), list, calm)).toBe(false);
     expect(leadsHome(press("Escape", { metaKey: true }), list, calm)).toBe(false);
+    // Held, it may be the press that closed something on the page.
+    expect(leadsHome(press("Escape", { repeat: true }), list, calm)).toBe(false);
   });
 });
 

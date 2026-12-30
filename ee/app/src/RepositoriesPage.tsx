@@ -3,8 +3,9 @@
 // overview's to list; here one line leads there, by the overview's own count. Keys 1 and 2 jump
 // to the two sections. Someone signed out sees the landing.
 
-import { For, type JSX, Show, createComputed, createEffect, createMemo, createResource, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
+import { For, type JSX, Show, createEffect, createMemo, createResource, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import { ago } from "./ago";
+import { keepFocus } from "./focus";
 import { Fill, Ghost, GhostRows } from "./Ghost";
 import { homeOf } from "./home";
 import { Icon } from "./icons";
@@ -193,19 +194,6 @@ function Section(props: { id: (typeof SECTIONS)[number]["id"]; name: string; chi
     <section class="rp-section" id={`section-${props.id}`} data-section={props.id} tabindex="-1" aria-label={props.name}>
       {props.children}
     </section>
-  );
-}
-
-/** Keeps the focus in a row that moves as `changed` does: moving puts the row in the page again,
- * and the browser then drops the focus. */
-function keepFocus(changed: () => unknown) {
-  let held: Element | null = null;
-  // Before the rows move, then after.
-  createComputed(on(changed, () => (held = document.activeElement)));
-  createEffect(
-    on(changed, () => {
-      if (held instanceof HTMLElement && held.isConnected && document.activeElement === document.body) held.focus({ preventScroll: true });
-    }),
   );
 }
 

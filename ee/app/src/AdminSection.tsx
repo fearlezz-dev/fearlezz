@@ -12,6 +12,7 @@ import {
   Match,
   Show,
   Switch,
+  createComputed,
   createEffect,
   createResource,
   createSignal,
@@ -36,7 +37,9 @@ import {
   SWEEP_SENTENCE,
 } from "./admin";
 import { post } from "./api";
+import { AcceptQuestion } from "./AcceptQuestion";
 import { DiffLines } from "./DiffLines";
+import { keepFocus } from "./focus";
 import { Fill } from "./Ghost";
 import { Icon } from "./icons";
 import { Button, LinkButton } from "./parts/Button";
@@ -45,7 +48,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { whileSeen } from "./reading";
-import { accept } from "./review";
+import { NO_ACCEPT, type Weakened, accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -53,9 +56,10 @@ import "./admin.css";
 /** What the host says of the admin section: its answer, or that the person must sign in. */
 type Read = { kind: "admin"; admin: Admin } | { kind: "signed-out" };
 
-async function adminOf(repository: string): Promise<Read> {
+async function adminOf(repository: string, limit?: AbortSignal): Promise<Read> {
   const answer = await fetch(`/api/v2/admin/${repository}`, {
     credentials: "same-origin",
+    ...(limit ? { signal: limit } : {}),
   });
   if (answer.status === 401) return { kind: "signed-out" };
   if (!answer.ok) throw new Error(`the host answered ${answer.status}`);
@@ -64,6 +68,10 @@ async function adminOf(repository: string): Promise<Read> {
 
 /** How long a shown page keeps what the host said of Admin, in milliseconds. */
 const EVERY = 60_000;
+
+/** How long the host has to say it again, in milliseconds. It gives each of its own calls to GitHub 10
+ * seconds and then still answers with what it knows, which a shorter time would cut off. */
+const READ_MS = 30_000;
 
 /** Keeps what was read as one store, so that reading it again changes only what differs: a row
  * stays, and so does the focus on it. */
@@ -76,6 +84,10 @@ function kept<T>(first: T): Signal<T> {
   };
   return [() => store.said, set as Setter<T>];
 }
+
+/** What an accept of `w` is of: its run, its commit and exactly what it weakens. */
+const proofOf = (w: Admin["weaker"][number]) =>
+  JSON.stringify([w.run, w.head, w.weakened]);
 
 /** The roles GitHub gives and what each may do here. */
 const ROLES: {
@@ -96,13 +108,25 @@ const ROLES: {
   { role: "read", github: "read", here: "look only" },
 ];
 
-/** The keys the section answers while it has rows to act on, for the page's foot. */
-export function adminKeys(admin: Admin | undefined): [string, string][] {
-  if (!admin) return [];
+/** Why the person may not be asked to accept a weaker proof now: they are no admin, or the page
+ * cannot tell whether what it shows still waits. */
+function noAsking(read: AdminRead, live: boolean): string | undefined {
+  if (read.kind !== "admin") return "not known now what waits";
+  const role = cannot(read.admin.role, "admin");
+  if (role) return role;
+  if (!live) return "not connected now; the page tries again by itself";
+  return read.old ? "could not be read again; the page tries again by itself" : undefined;
+}
+
+/** The keys the section answers while it has rows to act on, for the page's foot. While it is
+ * `asking` to accept, A only asks, so beside that question it is not named: it would read as the yes. */
+export function adminKeys(read: AdminRead, live: boolean, asking: boolean): [string, string][] {
+  if (read.kind !== "admin") return [];
+  const { admin } = read;
   const keys: [string, string][] = [];
   if (admin.stuck.length && !cannot(admin.role, "write"))
     keys.push(["R", "check again"]);
-  if (admin.weaker.length && !cannot(admin.role, "admin"))
+  if (!asking && admin.weaker[0]?.run && !noAsking(read, live))
     keys.push(["A", "accept"]);
   return keys;
 }
@@ -110,6 +134,8 @@ export function adminKeys(admin: Admin | undefined): [string, string][] {
 export function AdminSection(props: {
   repository: string;
   now: number;
+  /** Whether the page's live connection is open. */
+  live: boolean;
   /** Told what the section knows, each time that changes. */
   onRead?: (read: AdminRead) => void;
   sheet: (
@@ -122,8 +148,10 @@ export function AdminSection(props: {
   const [old, setOld] = createSignal(false);
   const [read, { refetch, mutate }] = createResource(
     () => props.repository,
-    async (repository) => {
-      const said = await adminOf(repository);
+    // The first read shows nothing meanwhile and may take its time. One that reads again may have a
+    // question open, which must not wait on it for ever.
+    async (repository: string, { refetching }: { refetching: unknown }): Promise<Read> => {
+      const said = await adminOf(repository, refetching ? AbortSignal.timeout(READ_MS) : undefined);
       setOld(false);
       return said;
     },
@@ -184,71 +212,90 @@ export function AdminSection(props: {
     if (!said.ok) setError(said.error);
     reload();
   };
-  const acceptOf = async (run: string | undefined, path: string) => {
-    if (!run) return;
+  const acceptOf = async (run: string, path: string, shown: Weakened) => {
     setBusy(path);
-    setError((await accept(run)) ?? "");
+    setError((await accept(run, shown)) ?? "");
     setBusy("");
     reload();
   };
 
-  // Accepting a weaker proof is asked first, in place, with the TOML still in view: A, the
-  // button and /accept only ask; Enter accepts and Esc takes the ask back.
-  const [confirming, setConfirming] = createSignal<string>();
+  // Accepting a weaker proof is asked first, in place (AcceptQuestion), with the TOML still in view:
+  // A, the button and /accept only ask, and only Accept itself accepts. The question is of
+  // the proof shown when it was asked, copied since reading again changes a row in
+  // place, and only that run is ever accepted, for what was shown of it.
+  const [confirming, setConfirming] = createSignal<{
+    path: string;
+    run: string;
+    proof: string;
+    shown: Weakened;
+  }>();
+  const noAccept = () => noAsking(known(), props.live);
   const askAccept = (w: Admin["weaker"][number]) => {
-    if (!w.run) return;
-    setConfirming(w.path);
-    document
-      .querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    if (!w.run || noAccept()) return;
+    const shown = { head: w.head, weakened: structuredClone(unwrap(w.weakened)) };
+    setConfirming({ path: w.path, run: w.run, proof: proofOf(w), shown });
+    const row = document.querySelector(`[data-weaker-work="${CSS.escape(w.branch)}"]`);
+    // Also when it was asked already and the focus was on its Accept.
+    row?.querySelector<HTMLElement>("[data-accept-no]")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
   };
+  // The focus of a button that goes away goes on to the section.
+  const leave = (buttons: string) => {
+    if (document.activeElement?.closest(buttons))
+      document.getElementById("section-admin")?.focus({ preventScroll: true });
+  };
+  const endQuestion = () => {
+    leave("[data-accept-confirm]");
+    setConfirming(undefined);
+  };
+  // The question ends once that very proof is no longer shown, whoever had Admin read again, or this
+  // person may not be asked now, and does not come back by itself. Computed, so before the page
+  // takes its buttons away: an effect comes after, when the focus is lost already.
+  createComputed(() => {
+    const c = confirming();
+    if (c && (noAccept() || !admin()?.weaker.some((w) => w.path === c.path && proofOf(w) === c.proof)))
+      endQuestion();
+  });
+  // A button that may not ask now takes no focus.
+  createComputed(() => noAccept() && leave("[data-weaker] button"));
+  // The row asked about may move while Cancel has the focus.
+  keepFocus(() => admin()?.weaker.map((w) => w.path).join("\n"));
   // Read again by itself, one read at a time, so that the top of the page stays true. It changes
   // what is shown only once it answers. An answer is let go of when a read somebody asked for
-  // overtook it, or while a weaker proof shown is being confirmed, so that it never changes what
-  // is asked about. Failed or loading, the section has its own way on.
+  // overtook it. Failed or loading, the section has its own way on.
   let reading = false;
-  const questioned = () => !!admin()?.weaker.some((w) => w.path === confirming());
   whileSeen(
     () => {
-      if (reading || questioned() || read.loading || read.error) return;
+      if (reading || read.loading || read.error) return;
       const before = asked;
-      const late = () => asked !== before || questioned();
+      const late = () => asked !== before;
       reading = true;
-      adminOf(props.repository)
+      adminOf(props.repository, AbortSignal.timeout(READ_MS))
         .then(
           (said) => {
             if (late()) return;
-            // A question whose proof is no longer shown ends here, so that it never comes back by
-            // itself on a newer run.
-            setConfirming(undefined);
             setOld(false);
             mutate(said);
           },
-          () => late() || setOld(true),
+          () => {
+            if (late()) return;
+            // What is shown stays, but may no longer be what waits, so nothing of it is asked.
+            setOld(true);
+          },
         )
         .finally(() => (reading = false));
     },
     () => EVERY,
   );
   const confirmed = () => {
-    const w = admin()?.weaker.find((x) => x.path === confirming());
-    setConfirming(undefined);
-    if (w) void acceptOf(w.run, w.path);
+    const c = confirming();
+    if (!c) return;
+    // Some browsers give a button no focus when it is clicked, so it may be nowhere already.
+    if (document.activeElement === document.body)
+      document.getElementById("section-admin")?.focus({ preventScroll: true });
+    endQuestion();
+    void acceptOf(c.run, c.path, c.shown);
   };
-  createEffect(() => {
-    if (!confirming()) return;
-    // Taken before the page's own keys, so Esc never also leaves the page.
-    const keys = (e: KeyboardEvent) => {
-      if (paletteOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.key === "Enter") confirmed();
-      else setConfirming(undefined);
-    };
-    document.addEventListener("keydown", keys, true);
-    onCleanup(() => document.removeEventListener("keydown", keys, true));
-  });
 
   // R checks the first stuck work again, A asks to accept the first weaker proof: what the
   // buttons with those keys press.
@@ -286,7 +333,7 @@ export function AdminSection(props: {
     const a = admin();
     if (!a) return;
     const write = cannot(a.role, "write");
-    const adminOnly = cannot(a.role, "admin");
+    const no = noAccept();
     const entries = [
       ...a.stuck.map((s) => ({
         id: `check-again:${s.path}`,
@@ -309,8 +356,8 @@ export function AdminSection(props: {
         id: `accept:${w.path}`,
         kind: "command" as const,
         title: `/accept ${w.pull ?? w.branch}`,
-        detail: adminOnly ?? `the weaker proof of ${label(w)}`,
-        ...(adminOnly ? { why: adminOnly } : {}),
+        detail: no ?? `the weaker proof of ${label(w)}`,
+        ...(no || !w.run ? { why: no ?? "no CI run can be accepted now" } : {}),
         run: () => askAccept(w),
       })),
       {
@@ -401,10 +448,11 @@ export function AdminSection(props: {
               <Weaker
                 admin={a()}
                 busy={busy()}
+                why={noAccept()}
                 confirming={confirming()}
                 onAccept={askAccept}
                 onConfirm={confirmed}
-                onCancel={() => setConfirming(undefined)}
+                onCancel={endQuestion}
               />
               <Owed
                 admin={a()}
@@ -593,12 +641,13 @@ function CheckedLine(props: { said: Checked | { error: string } }) {
 function Weaker(props: {
   admin: Admin;
   busy: string;
-  confirming: string | undefined;
+  /** Why no accept may be asked now, if so. */
+  why: string | undefined;
+  confirming: { path: string; shown: Weakened } | undefined;
   onAccept: (w: Admin["weaker"][number]) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const why = () => cannot(props.admin.role, "admin");
   return (
     <Show
       when={props.admin.weaker.length > 0}
@@ -625,7 +674,10 @@ function Weaker(props: {
           </code>
         }
       >
-        <ol class="ad-rows" data-weaker>
+        <ol
+          class="ad-rows"
+          data-weaker
+        >
           <For each={props.admin.weaker}>
             {(w, i) => (
               <li class="ad-row ad-weaker" data-weaker-work={w.branch}>
@@ -653,58 +705,47 @@ function Weaker(props: {
                     Fearlezz can't tell if it still proves as much. Accept only if
                     it does.
                   </p>
+                  <Show when={!w.run}>
+                    <p class="ad-means" data-accept-none>
+                      {NO_ACCEPT}
+                    </p>
+                  </Show>
                 </div>
                 <Show
-                  when={props.confirming !== w.path}
+                  when={props.confirming?.path === w.path && props.confirming}
+                  keyed
                   fallback={
-                    <span
-                      class="ad-act ad-act-col ad-confirm"
-                      data-accept-confirm
-                      role="alertdialog"
-                      aria-label="Accept the weaker proof"
-                    >
-                      <span class="ad-confirm-ask">
-                        Sure? Its proof job runs again.
-                      </span>
+                    <span class="ad-act ad-act-col">
                       <Button
-                        kind="filled"
-                        keyHint="Enter"
-                        onClick={() => props.onConfirm()}
-                        data-accept-yes
+                        kind={i() === 0 ? "filled" : "outline"}
+                        keyHint={i() === 0 && !props.why && w.run ? "A" : undefined}
+                        disabled={!!props.why || !w.run || props.busy === w.path}
+                        onClick={() => props.onAccept(w)}
+                        title={props.why}
+                        {...(i() === 0 ? { "data-admin-accept": "" } : {})}
                       >
                         Accept
                       </Button>
-                      <Button
-                        kind="text"
-                        keyHint="Esc"
-                        onClick={() => props.onCancel()}
-                      >
-                        Cancel
-                      </Button>
+                      <LinkButton kind="text" href={w.path}>
+                        Open the work
+                      </LinkButton>
                     </span>
                   }
                 >
-                  <span class="ad-act ad-act-col">
-                    <Button
-                      kind={i() === 0 ? "filled" : "outline"}
-                      keyHint={i() === 0 && !why() ? "A" : undefined}
-                      disabled={!!why() || !w.run || props.busy === w.path}
-                      onClick={() => props.onAccept(w)}
-                      title={why()}
-                      {...(i() === 0 ? { "data-admin-accept": "" } : {})}
-                    >
-                      Accept
-                    </Button>
-                    <LinkButton kind="text" href={w.path}>
-                      Open the work
-                    </LinkButton>
-                  </span>
+                  {(question) => (
+                    <AcceptQuestion
+                      class="ad-act ad-act-col ad-confirm"
+                      shown={question.shown}
+                      onAccept={props.onConfirm}
+                      onCancel={props.onCancel}
+                    />
+                  )}
                 </Show>
               </li>
             )}
           </For>
         </ol>
-        <Show when={why()}>{(w) => <p class="ad-note">{w()}</p>}</Show>
+        <Show when={cannot(props.admin.role, "admin")}>{(w) => <p class="ad-note">{w()}</p>}</Show>
       </Card>
     </Show>
   );

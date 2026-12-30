@@ -22,10 +22,10 @@ export type Page = "overview" | "repositories" | "repository" | "settings" | "si
 /** A key and what it does, for the foot. */
 export type Key = [key: string, does: string];
 
-/** Keys every shell page answers, but a share. */
-const SHARED: Key[] = [
+/** Keys every shell page answers, but a share; Esc does `esc` while something on the page has it. */
+const shared = (esc = "overview"): Key[] => [
   ["/", "jump or run"],
-  ["Esc", "overview"],
+  ["Esc", esc],
 ];
 
 /** The places the band names, each with the pages that are in it, and the short word and the
@@ -101,6 +101,8 @@ export function Frame(props: {
   login?: string | undefined;
   head?: JSX.Element;
   keys?: Key[];
+  /** What Esc does now, while something on the page has it before it leads to the overview. */
+  esc?: string | undefined;
   children?: JSX.Element;
 }) {
   // Resolved once, so asking whether there is a head does not draw it twice.
@@ -109,7 +111,7 @@ export function Frame(props: {
   const [home] = createResource(homeOnce);
   const asks = () => props.asks ?? home()?.asks.length;
   const login = () => props.login ?? home()?.login;
-  const keys = () => [...(props.keys ?? []), ...(props.shared ? [] : SHARED)];
+  const keys = () => [...(props.keys ?? []), ...(props.shared ? [] : shared(props.esc))];
   return (
     <div class="bp-drawing bp-shell">
       <Band
