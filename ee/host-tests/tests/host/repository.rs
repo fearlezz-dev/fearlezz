@@ -361,11 +361,23 @@ pub(crate) fn a_deleted_branch_closes_its_work() {
     let page = live(path, &[("Cookie", &reader)]);
     assert_eq!(page.json()["work"]["closed"], true, "{}", page.text());
 
+    // GitHub has the branch again before CI runs on it: the room asks as soon as the run opens.
+    let github = &world().github;
+    github.push_branch("owner/listing", "list/deleted");
+    let refs = "/repos/owner/listing/git/matching-refs/heads/list/deleted";
+    let asked = github.asked("GET", refs);
     job.at(&commit("l403"), 403).open(&["tests"]);
     let after = listing(&reader);
     assert!(
         listed(&after, path)["work"].get("closed").is_none(),
         "a run on the branch again opens its work: {after:#}"
+    );
+    observed_work("owner/listing", "list/deleted");
+    assert!(github.asked("GET", refs) > asked, "GitHub is asked again");
+    let after = listing(&reader);
+    assert!(
+        listed(&after, path)["work"].get("closed").is_none(),
+        "GitHub has the branch, so its work stays open: {after:#}"
     );
 }
 

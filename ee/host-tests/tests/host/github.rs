@@ -870,6 +870,12 @@ impl FakeGitHub {
         state.deleted.insert((repo.to_owned(), branch.to_owned()));
     }
 
+    /// The branch `branch` of `repo` is pushed again after it was deleted.
+    pub(crate) fn push_branch(&self, repo: &str, branch: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.deleted.remove(&(repo.to_owned(), branch.to_owned()));
+    }
+
     /// Pull request `number` of `repo` merged or closed, while no webhook said so.
     pub(crate) fn close_pull(&self, repo: &str, number: u64) {
         let mut state = self.state.lock().unwrap();
