@@ -230,7 +230,9 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   again shows another or cannot be read, so Enter never accepts one nobody was asked about, and the
   accept says what was shown, which the host checks. It opens with the focus on Cancel. Enter presses
   the button or link that has the focus, so only on Accept itself does it accept; with the focus
-  nowhere, or held, it answers nothing, nor does the second click of a double click. Accept shares no
+  nowhere, or held, it answers nothing, nor does the second click of a double click. Space presses a
+  button of the question as it comes up, and only the one it went down on: held while the focus goes
+  from Cancel to Accept, by a key or the mouse, it accepts nothing. Accept shares no
   column with the button that asked, so a second click or tap there never finds it, however late it
   comes, and the second click of a double click on an answer opens no work. A button of the question
   keeps the focus when its row moves, and once the question ends the focus goes on to the section.

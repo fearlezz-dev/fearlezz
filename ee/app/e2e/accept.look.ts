@@ -5,6 +5,7 @@
 import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import type { Review, Snapshot, WorkChange } from "../src/proof";
 import { serve, settled } from "./host";
+import { SPACE_MOVES, holdSpace } from "./space";
 import { WORK, WORK_PATH } from "./states";
 
 /** Stills of the window in each theme, once every pencil layer drew at its final size. */
@@ -149,6 +150,43 @@ test("a held Enter on the work's page asks and never confirms, and a new press d
   await page.keyboard.up("Enter");
   await page.keyboard.press("Enter");
   await expect.poll(() => accepted).toEqual([ACCEPT]);
+});
+
+for (const [how, letGoOn] of Object.entries(SPACE_MOVES)) {
+  test(`Space held on Cancel and let go on the work page's Accept, by ${how}, accepts nothing, and a new press does`, async ({ page }) => {
+    const { review, accepted, shown, ask, confirm, cancel, yes } = await asking(page);
+    await ask.press("Space");
+    await expect(cancel).toBeFocused();
+    await letGoOn(page, yes);
+    // An accept would have ended the question at once.
+    await expect(confirm).toHaveCount(1);
+    await expect(yes).toBeFocused();
+    // A press of its own accepts once, also held, as it is let go.
+    await holdSpace(page);
+    await expect(confirm).toHaveCount(1);
+    expect(accepted).toEqual([]);
+    await page.keyboard.up("Space");
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(() => accepted).toEqual([ACCEPT]);
+    expect(shown).toEqual([{ head: review.head, weakened: review.weakened }]);
+  });
+}
+
+test("Space asks on the work's page as it is let go, and on Cancel, also held, takes the question back", async ({ page }) => {
+  const { accepted, ask, confirm, cancel, card } = await asking(page);
+  for (const times of [1, 4]) {
+    await ask.focus();
+    await holdSpace(page, times);
+    await expect(confirm).toHaveCount(0);
+    await page.keyboard.up("Space");
+    await expect(cancel).toBeFocused();
+    await holdSpace(page, times);
+    await expect(confirm).toHaveCount(1);
+    await page.keyboard.up("Space");
+    await expect(confirm).toHaveCount(0);
+    await expect(card).toBeFocused();
+  }
+  expect(accepted).toEqual([]);
 });
 
 test("while the work page asks, the foot says Esc cancels, until the question ends", async ({ page, isMobile }) => {

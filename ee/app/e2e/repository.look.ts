@@ -8,6 +8,7 @@ import { type Page, expect, test } from "@playwright/test";
 import type { Admin } from "../src/admin";
 import type { Listed, Listing, Snapshot } from "../src/proof";
 import { serve, settled, show } from "./host";
+import { SPACE_MOVES, holdSpace } from "./space";
 import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
 
 const THEMES = ["light", "dark"] as const;
@@ -715,6 +716,42 @@ for (const key of ["Enter", "Escape"] as const) {
     await expect(page.locator("#section-admin")).toBeFocused();
   });
 }
+
+for (const [how, letGoOn] of Object.entries(SPACE_MOVES)) {
+  test(`Space held on Cancel and let go on Accept, by ${how}, accepts nothing, and a new press does`, async ({ page }) => {
+    const { full, accepted, shown, confirm, cancel } = await asking(page);
+    const { run, head, weakened } = full.weaker[0]!;
+    const yes = confirm.locator("[data-accept-yes]");
+    await page.locator("[data-admin-accept]").press("Space");
+    await expect(cancel).toBeFocused();
+    await letGoOn(page, yes);
+    // An accept would have ended the question at once.
+    await expect(confirm).toHaveCount(1);
+    await expect(yes).toBeFocused();
+    // A press of its own accepts once, also held, as it is let go.
+    await holdSpace(page);
+    await expect(confirm).toHaveCount(1);
+    expect(accepted).toEqual([]);
+    await page.keyboard.up("Space");
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(() => accepted).toEqual([`/api/v2/runs/${run}/accept`]);
+    expect(shown).toEqual([{ head, weakened }]);
+  });
+}
+
+test("Space on Cancel, also held, takes the question back as it is let go", async ({ page }) => {
+  const { accepted, confirm, cancel } = await asking(page);
+  for (const times of [1, 4]) {
+    await page.keyboard.press("a");
+    await expect(cancel).toBeFocused();
+    await holdSpace(page, times);
+    await expect(confirm).toHaveCount(1);
+    await page.keyboard.up("Space");
+    await expect(confirm).toHaveCount(0);
+    await expect(page.locator("#section-admin")).toBeFocused();
+  }
+  expect(accepted).toEqual([]);
+});
 
 test("Enter on Cancel still cancels after Admin lists the weaker proofs in another order", async ({ page }) => {
   const { full, accepted, told, back, confirm, admin } = await asking(page);

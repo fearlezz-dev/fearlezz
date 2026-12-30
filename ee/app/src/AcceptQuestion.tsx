@@ -1,7 +1,8 @@
 // The question before a weaker proof is accepted, in place of the button that asked it, on the
 // repository page's Admin and on a work's page. It opens with the focus on Cancel. Only Accept in it
-// accepts, by a click or by Enter while it has the focus; Esc or Enter on Cancel takes it back. Whoever
-// shows it keeps what was shown when it was asked, and ends it once that is no longer shown.
+// accepts, by a click or by Enter or Space while it has the focus; Esc, or either on Cancel, takes it
+// back. Whoever shows it keeps what was shown when it was asked, and ends it once that is no longer
+// shown.
 
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { bare } from "./admin";
@@ -33,6 +34,21 @@ function spareTheRest() {
  * a page. */
 export function AcceptQuestion(props: { class: string; ask: string; parts?: readonly Weakening[]; onAccept: () => void; onCancel: () => void }) {
   let cancel!: HTMLButtonElement;
+  // The button Space went down on, null for anywhere else, while it is down.
+  let spaceOn: Element | null | undefined;
+  /** Lets Space press a button only when it went down on that very button. The browser presses, as
+   * Space comes up, the button it last went down on, and a held one goes down again wherever the
+   * focus went meanwhile. Not every system marks that as a repeat, and with a modifier some keyboards
+   * say another space. */
+  const space = (e: KeyboardEvent & { target: Element }) => {
+    if (e.key !== " " && e.code !== "Space") return;
+    const on = e.target.closest("button");
+    if (e.type === "keyup") {
+      if (on !== spaceOn) e.preventDefault();
+      spaceOn = undefined;
+    } else if (!e.repeat && spaceOn === undefined) spaceOn = on;
+    else e.preventDefault();
+  };
   const answer = (said: () => void) => {
     spareTheRest();
     said();
@@ -72,6 +88,12 @@ export function AcceptQuestion(props: { class: string; ask: string; parts?: read
       // A press beside its buttons, as the second of two where the one that asked was, leaves the
       // focus on them.
       onMouseDown={(e) => !e.target.closest("button") && e.preventDefault()}
+      onKeyDown={space}
+      onKeyUp={space}
+      // Once the focus leaves the question, also with the window, Space may come up unseen.
+      onFocusOut={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) spaceOn = undefined;
+      }}
     >
       <span class="accept-ask" id="accept-means">
         {props.ask}
