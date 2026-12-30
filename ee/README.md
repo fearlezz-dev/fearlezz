@@ -356,8 +356,9 @@ webhook said a run is held and no read counted since, is one the host does not k
 counts. When a workflow of a commit that was shown runs, others of it may still be held: nothing is
 said of that unless the read after it fails or cannot be made. One it only looks through by itself is never named so, also when that read fails. A read
 sees the newest 100 held runs and the 100 open pull requests updated last, looks at the first 10 of
-them that may wait, and at 3 held runs of each. In a repository with more, an older pull request
-that still waits is left out, also one that was shown before, and the page does not say so.
+them that may wait, and at 3 held runs of each. Where that leaves some out, the repository is named
+as one where more may wait. An older pull request beyond those hundreds is left out, also one that was
+shown before, and the page does not say so.
 
 `/repositories` (`ee/app/src/RepositoriesPage.tsx`) lists the repositories with where each default
 branch stands and how much of its open work waits for a person or fails, then the person's own

@@ -15,7 +15,8 @@ CREATE TABLE starts (
 -- of it (`tried`), when it last gave an answer that was kept (`read`), how many webhooks moved
 -- them (`hinted`): what a read found is kept only while the count is the one it began with, and
 -- whether GitHub may hold a run there that no answer kept since said (`held`): a webhook said so,
--- or a run of a commit that was held was started (`recheck`) and the read after that failed.
+-- the last read left some out, or a run of a commit that was held was started (`recheck`) and the
+-- read after that failed.
 CREATE TABLE start_reads (
   repo TEXT PRIMARY KEY,
   due REAL NOT NULL,

@@ -738,7 +738,8 @@ pub(crate) fn a_webhook_during_a_read_wins_over_what_it_found() {
     assert_eq!(starts(&writer, repo), Vec::<u64>::new(), "it runs");
 }
 
-/// One read looks at ten pull requests and at three held runs of each, however many there are.
+/// One read looks at ten pull requests and at three held runs of each, however many there are, and
+/// where it left some out the page says that more may wait there.
 pub(crate) fn one_read_looks_at_so_many_pull_requests_and_runs_only() {
     let repo = "owner/many";
     Job::push(repo, "main").open(&["tests"]);
@@ -793,6 +794,21 @@ pub(crate) fn one_read_looks_at_so_many_pull_requests_and_runs_only() {
         .filter(|run| github.asked("GET", &format!("/repos/{repo}/actions/runs/{run}/jobs")) > 0)
         .count();
     assert_eq!(looked, 3, "of its four held runs");
+    assert!(unread(&writer, repo), "an eleventh one was not looked at");
+
+    // Without the eleventh all ten are looked at, but one held run of the first still is not.
+    webhook(
+        "pull_request",
+        &fork_pull("closed", repo, 870, &commit("f870")),
+    );
+    world().worker.sql(&format!(
+        "UPDATE start_reads SET due = 0, held = 0 WHERE repo = '{repo}'"
+    ));
+    swept(|| {
+        unread(&writer, repo)
+            .then_some(())
+            .ok_or_else(|| "a fourth held run was not looked at".to_owned())
+    });
 }
 
 /// What the home of `cookie` shows of `repo`, whose `start_reads` row is `set`, after one run of

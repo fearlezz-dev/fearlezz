@@ -22,8 +22,9 @@
 //! schedule makes at most 220.
 //!
 //! Each list is GitHub's first page: the newest hundred held runs, and the hundred open pull
-//! requests updated last, of which the first `PULLS` that may wait are looked at. Beyond that an
-//! older pull request that still waits is left out, also one shown before, and nothing says so.
+//! requests updated last, of which the first `PULLS` that may wait are looked at. When more may wait
+//! than was looked at, the repository stays named as not known beside what was found. An older pull
+//! request on neither page is left out, also one shown before, and nothing says so.
 
 use std::collections::{HashMap, HashSet};
 
@@ -74,9 +75,9 @@ const SHOWN: &str = "SELECT s.repo, s.repository, s.pull, s.title, s.url, s.sinc
      WHERE s.repo IN (SELECT value FROM json_each(?1)) AND r.read > ?2";
 
 /// Those of the repositories `?1` (a JSON list) that may hold some the host does not know now: a
-/// webhook said so since the last read, the read after one was started failed, or what is stored
-/// was read at `?2` at the latest. Only
-/// while the schedule still reads them, which it does where the app is installed.
+/// webhook said so since the last read, that read did not look at all that may wait, the read after
+/// one was started failed, or what is stored was read at `?2` at the latest. Only while the schedule
+/// still reads them, which it does where the app is installed.
 const UNREAD: &str = "SELECT r.repo FROM start_reads r \
      WHERE r.repo IN (SELECT value FROM json_each(?1)) \
      AND EXISTS (SELECT 1 FROM repositories i WHERE i.repo = r.repo) \
@@ -232,7 +233,12 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
     let mut next = at + FAILED;
     let found = match read(config, &due.repository).await {
         Ok(Some(found)) => {
-            next = at + if found.is_empty() { NONE } else { STANDING };
+            next = at
+                + if found.starts.is_empty() && !found.more {
+                    NONE
+                } else {
+                    STANDING
+                };
             Some(found)
         }
         // Nobody could ask, which says nothing of what is held.
@@ -258,7 +264,7 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
                 .bind(&[due.repo.as_str().into(), due.hinted.into()])?,
         );
     }
-    for (head, start) in found.iter().flatten() {
+    for (head, start) in found.iter().flat_map(|f| &f.starts) {
         statements.push(
             db.prepare(format!(
                 "INSERT INTO starts (repo, repository, pull, head, title, url, since) \
@@ -279,7 +285,7 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
     statements.push(
         db.prepare(
             "UPDATE start_reads SET due = ?3, read = COALESCE(?4, read), \
-             held = CASE WHEN ?4 IS NULL THEN MAX(held, recheck) ELSE 0 END, recheck = 0 \
+             held = CASE WHEN ?4 IS NULL THEN MAX(held, recheck) ELSE ?5 END, recheck = 0 \
              WHERE repo = ?1 AND hinted = ?2",
         )
         .bind(&[
@@ -290,25 +296,39 @@ async fn one(db: &D1Database, config: &Config, due: &Due) -> worker::Result<()> 
                 Some(_) => (at as f64).into(),
                 None => wasm_bindgen::JsValue::NULL,
             },
+            f64::from(u8::from(found.is_some_and(|f| f.more))).into(),
         ])?,
     );
     db.batch(statements).await?;
     Ok(())
 }
 
-/// What GitHub holds now in `repository`, each with the commit it is held at; None where the app
-/// is not installed or suspended, since GitHub is then not asked.
-async fn read(config: &Config, repository: &str) -> worker::Result<Option<Vec<(String, Start)>>> {
+/// What one read of a repository found.
+#[derive(Default)]
+struct Found {
+    /// What waits, each with the commit it is held at.
+    starts: Vec<(String, Start)>,
+    /// Whether more may wait than it looked at.
+    more: bool,
+}
+
+/// What GitHub holds now in `repository`; None where the app is not installed or suspended, since
+/// GitHub is then not asked.
+async fn read(config: &Config, repository: &str) -> worker::Result<Option<Found>> {
     let Some(token) = github::installation_token(config, repository).await? else {
         return Ok(None);
     };
     let some = github::pull_runs(&token, config, repository, github::Runs::Held).await?;
     if some.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Ok(Some(Found::default()));
     }
     let pulls = github::open_pulls(&token, config, repository).await?;
-    let mut found = Vec::new();
-    for pull in starts::may_wait(&some, &pulls).into_iter().take(PULLS) {
+    let may_wait = starts::may_wait(&some, &pulls);
+    let mut found = Found {
+        starts: Vec::new(),
+        more: may_wait.len() > PULLS,
+    };
+    for pull in may_wait.into_iter().take(PULLS) {
         // Every run at its commit, since a newer one may have replaced the one held.
         let runs =
             github::pull_runs(&token, config, repository, github::Runs::At(&pull.head)).await?;
@@ -323,7 +343,7 @@ async fn read(config: &Config, repository: &str) -> worker::Result<Option<Vec<(S
         }
         if waits {
             let since = held.iter().map(|r| r.since).fold(f64::INFINITY, f64::min);
-            found.push((
+            found.starts.push((
                 pull.head.clone(),
                 Start {
                     repository: repository.to_owned(),
@@ -333,6 +353,8 @@ async fn read(config: &Config, repository: &str) -> worker::Result<Option<Vec<(S
                     since,
                 },
             ));
+        } else if held.len() > RUNS {
+            found.more = true;
         }
     }
     Ok(Some(found))
