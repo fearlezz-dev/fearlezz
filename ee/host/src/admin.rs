@@ -74,8 +74,9 @@ struct StuckWork {
 struct Weaker {
     #[serde(flatten)]
     work: Named,
-    /// The run an accept is of, as the review names it (`Review::to_accept`); none while the host
-    /// would refuse an accept of any.
+    /// The run an accept is of, as the review names it (`Review::to_accept`); none while no run has
+    /// the word on the head. The host still refuses it while another run that counts weakens
+    /// something else.
     #[serde(skip_serializing_if = "Option::is_none")]
     run: Option<String>,
     head: String,
