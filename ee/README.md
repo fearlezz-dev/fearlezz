@@ -243,7 +243,8 @@ stands, then what needs action and six sections stacked in its one scrolling reg
   part as they were shown, and ends when its live connection drops. There it also ends when another
   accept was given, and the host is asked who looks as the question opens, every 20 seconds and when
   the person comes back to the page (the repository page hears of a lost role as it reads Admin
-  again); and once accepted it is not asked
+  again). An answer that comes after that of a later ask says nothing, and one that takes longer than
+  10 seconds counts as none, which ends the question. And once accepted it is not asked
   again while that proof is still shown.
   A local run on a branch without a pull request, or on the default branch while its name is not
   known, still hides a failure CI had there without a word of it.

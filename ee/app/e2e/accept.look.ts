@@ -2,10 +2,11 @@
 // that question accepts, exactly what was shown when it was asked. The repository page's Admin asks
 // the same way (repository.look.ts).
 
-import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
+import { type Page, type Route, type WebSocketRoute, expect, test } from "@playwright/test";
 import type { Review, Snapshot, WorkChange } from "../src/proof";
 import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled } from "./host";
+import { limits } from "./limits";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { WORK, WORK_PATH } from "./states";
 
@@ -346,6 +347,107 @@ test("the host is asked who looks again while the work page's question stays ope
   await expect(confirm).toHaveCount(0);
   await expect(ask).toHaveCount(0);
 });
+
+/** Holds each time the host is asked who looks, until the test answers it: `asked` are those so far, and
+ * `back` comes back to the page, which asks once more. */
+async function heldLooks(page: Page) {
+  const asked: Route[] = [];
+  await page.route("**/api/v2/viewer/**", (route) => void asked.push(route));
+  const come = async (does: () => Promise<unknown>) => {
+    const before = asked.length;
+    await does();
+    await expect.poll(() => asked.length).toBe(before + 1);
+    return asked[before]!;
+  };
+  return { asks: come, back: () => come(() => page.evaluate(() => window.dispatchEvent(new Event("focus")))) };
+}
+
+const ADMIN_LOOKS = { json: { login: "mara", role: "admin" } };
+const WRITER_LOOKS = { json: { login: "mara", role: "write" } };
+const FAILS = { status: 500, json: { error: "the proof host failed; try again" } };
+/** How long the page waits for the host to say again who looks. */
+const LOOK_MS = 10_000;
+
+// Answers may come in another order than the page asked for them: the last one asked for is true.
+test("an older answer that comes after the role was lost gives the work page's accept to nobody", async ({ page }) => {
+  const { accepted, ask, confirm, card } = await asking(page);
+  const { asks, back } = await heldLooks(page);
+  const older = await asks(() => ask.click());
+  const newer = await back();
+  await newer.fulfill(WRITER_LOOKS);
+  await expect(confirm).toHaveCount(0);
+  await expect(card.locator("[data-cannot]")).toHaveText("Needs an admin.");
+  await older.fulfill(ADMIN_LOOKS);
+  await quiet(page);
+  await expect(ask).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await quiet(page);
+  expect(accepted).toEqual([]);
+});
+
+for (const [name, late] of [
+  ["says the person is no longer an admin", (older: Route) => older.fulfill(WRITER_LOOKS)],
+  ["fails", (older: Route) => older.fulfill(FAILS)],
+  ["never comes", undefined],
+] as const) {
+  for (const newer of ["the same question", "a newer question"] as const) {
+    test(`an older answer that ${name} leaves ${newer} of the work's page open once a later one said admin`, async ({ page }) => {
+      const { accepted, ask, confirm, cancel, yes } = await asking(page);
+      const pass = await limits(page, LOOK_MS);
+      const { asks, back } = await heldLooks(page);
+      const older = await asks(() => ask.click());
+      let later: Route;
+      if (newer === "a newer question") {
+        await cancel.click();
+        await expect(confirm).toHaveCount(0);
+        await quiet(page);
+        expect(accepted).toEqual([]);
+        later = await asks(() => ask.click());
+      } else later = await back();
+      const said = page.waitForResponse("**/api/v2/viewer/**");
+      await later.fulfill(ADMIN_LOOKS);
+      await said;
+      await quiet(page);
+      await (late ? late(older) : pass());
+      await quiet(page);
+      await expect(confirm).toHaveCount(1);
+      expect(accepted).toEqual([]);
+      await yes.click();
+      await expect.poll(() => accepted).toEqual([ACCEPT]);
+    });
+  }
+}
+
+for (const when of ["as the question opens", "while the question stays open"] as const) {
+  test(`a host that never says who looks ${when} ends the work page's question`, async ({ page }) => {
+    const { accepted, ask, confirm, cancel, yes, card } = await asking(page);
+    const pass = await limits(page, LOOK_MS);
+    const { asks, back } = await heldLooks(page);
+    const first = await asks(() => ask.click());
+    if (when === "while the question stays open") {
+      const said = page.waitForResponse("**/api/v2/viewer/**");
+      await first.fulfill(ADMIN_LOOKS);
+      await said;
+      await back();
+    }
+    await yes.focus();
+    await quiet(page);
+    await expect(confirm).toHaveCount(1);
+    await pass();
+    await expect(confirm).toHaveCount(0);
+    await expect(card).toBeFocused();
+    await page.keyboard.press("Enter");
+    await quiet(page);
+    expect(accepted).toEqual([]);
+    // Nobody said the role is lost, so it may be asked anew, and stays once the host answers.
+    const again = await asks(() => ask.click());
+    await again.fulfill(ADMIN_LOOKS);
+    await quiet(page);
+    await expect(cancel).toBeFocused();
+    expect(accepted).toEqual([]);
+  });
+}
 
 test("an accept the host refuses says why on the work's page, and may be asked again", async ({ page }) => {
   const { accepted, ask, confirm, yes, card } = await asking(page);

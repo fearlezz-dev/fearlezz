@@ -308,10 +308,14 @@ export function isViewer(value: unknown): value is Viewer {
   return typeof v.login === "string" && (v.role === "read" || v.role === "write" || v.role === "admin");
 }
 
-/** Who looks, as the host says now; undefined when it does not say. */
-export async function askViewer(repository: string): Promise<Viewer | undefined> {
+/** How long the host has to say again who may accept, in milliseconds, so that one that hangs keeps
+ * no question open. */
+export const LOOK_MS = 10_000;
+
+/** Who looks, as the host says now; undefined when it does not say, or not before `limit`. */
+export async function askViewer(repository: string, limit?: AbortSignal): Promise<Viewer | undefined> {
   try {
-    const answer = await fetch(`/api/v2/viewer/${repository}`, { credentials: "same-origin" });
+    const answer = await fetch(`/api/v2/viewer/${repository}`, { credentials: "same-origin", ...(limit ? { signal: limit } : {}) });
     const body: unknown = answer.ok ? await answer.json() : undefined;
     return isViewer(body) ? body : undefined;
   } catch {

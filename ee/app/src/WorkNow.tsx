@@ -552,7 +552,7 @@ function Accept(props: { review: Review; run: Run; runs: Run[]; viewer: Looker |
 
 /** The question to accept a weaker proof on its work's page, naming the commit and each weaker part
  * as they were when it was asked. While it is open the host is asked who looks, also when they come
- * back to the page, and it ends when the host does not say. */
+ * back to the page, and it ends when the host does not say, or not in time. */
 function Asked(props: { question: Question; onLookAgain: () => Promise<boolean>; onAccept: () => void; onCancel: () => void }) {
   let open = true;
   onCleanup(() => (open = false));

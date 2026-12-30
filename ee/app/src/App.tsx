@@ -21,8 +21,8 @@ import { Loader } from "./parts/Loader";
 import { TitleFooter } from "./parts/TitleBlock";
 import { PictureReview, reviewDoor } from "./PicturesPanel";
 import { pageOf } from "./place";
-import type { PictureVerdict, Review, Run, Snapshot } from "./proof";
-import { type Looker, canSay, askViewer, opening, standingOf, viewerOf } from "./review";
+import type { PictureVerdict, Review, Run, Snapshot, Viewer } from "./proof";
+import { LOOK_MS, type Looker, canSay, askViewer, opening, standingOf, viewerOf } from "./review";
 import { ShareControl } from "./ShareControl";
 import { stuckShown } from "./StuckSheet";
 import { short } from "./short";
@@ -82,6 +82,15 @@ export function App(props: { shared?: string | undefined }) {
   });
   // Who looks, asked once the work says its repository.
   const [viewer, setViewer] = createSignal<Looker>();
+  // Each time the host is asked is counted: an answer that comes after that of a later one is old
+  // and says nothing.
+  let asks = 0;
+  let heard = 0;
+  const hear = (ask: number, found: Viewer) => {
+    if (ask < heard) return;
+    heard = ask;
+    setViewer((was) => (same(was, found) ? was : found));
+  };
   const repository = createMemo(() => work.state?.work.repository);
   // Through a share link the page only views, whoever looks: the host is not asked.
   createEffect(
@@ -89,17 +98,23 @@ export function App(props: { shared?: string | undefined }) {
       repository,
       (repo) => {
         if (props.shared) setViewer("shared");
-        else if (repo) void viewerOf(repo).then(setViewer);
+        else if (repo) {
+          const ask = ++asks;
+          void viewerOf(repo).then((found) => hear(ask, found));
+        }
       },
       { defer: false },
     ),
   );
   // Who looks may have signed out or lost a role since: asked again before they decide something.
+  // Whether the host said it, to this or meanwhile to a later one.
   const lookAgain = async () => {
     const repo = repository();
-    const found = repo && (await askViewer(repo));
-    if (found) setViewer((was) => (same(was, found) ? was : found));
-    return !!found;
+    if (!repo) return false;
+    const ask = ++asks;
+    const found = await askViewer(repo, AbortSignal.timeout(LOOK_MS));
+    if (found) hear(ask, found);
+    return !!found || heard > ask;
   };
   createEffect(() => {
     const w = work.state?.work;
