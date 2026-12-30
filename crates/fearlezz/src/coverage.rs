@@ -676,7 +676,7 @@ fn jacoco(
             }
             _ => continue,
         };
-        let attr = |name: &str| crate::counts::attr(&tag, name);
+        let attr = |name: &str| Xml::attr(&tag, name);
         match tag.local_name().as_ref() {
             "report" => parsed.ours = true,
             "package" => package = attr("name").unwrap_or_default(),
