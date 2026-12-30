@@ -433,18 +433,6 @@ pub(crate) fn is_from(case: &Case, path: &str) -> bool {
     class == path || class == module || class.starts_with(&format!("{module}.")) || last == stem
 }
 
-/// The value of the attribute `name` of an XML element, unescaped.
-pub(crate) fn attr(tag: &BytesStart<'_>, name: &str) -> Option<String> {
-    let a = tag.try_get_attribute(name).ok()??;
-    Some(
-        match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-            Ok(v) => v.into_owned(),
-            // An entity XML does not define (such as `&nbsp;`) is left as written.
-            Err(_) => a.value.into_owned(),
-        },
-    )
-}
-
 /// The elements of a JUnit report that say which tests ran and how they went.
 const ELEMENTS: [&str; 8] = [
     "testsuites",
@@ -481,7 +469,7 @@ impl Skip {
     /// What the `<skipped>` of a test says: still to do as Node's runner writes it, or tagged
     /// `[!mayfail]` or `[!shouldfail]` as Catch2 does.
     fn of(tag: &BytesStart<'_>) -> Self {
-        let says = |name, words| attr(tag, name).is_some_and(|said| said == words);
+        let says = |name, words| Xml::attr(tag, name).is_some_and(|said| said == words);
         if says("type", "todo") || says("message", "TEST_CASE tagged with !mayfail") {
             Self::MayFail
         } else {
@@ -500,6 +488,10 @@ struct Says {
     printed_failed: bool,
     /// A failure stands outside every test case, after this one.
     failed_after: bool,
+    /// Where a comment or CDATA starts that took the end of the element it stands in and a failure
+    /// after that, while that element is open. In a report that nests it still ends, and then the
+    /// comment or CDATA holds only what the test printed.
+    hides: Option<usize>,
 }
 
 impl Says {
@@ -579,9 +571,51 @@ impl Open {
             if *deep == 0 {
                 self.inside = None;
                 self.printed = 0;
+                self.says.hides = None;
             }
         }
     }
+
+    /// A comment or CDATA, `text`, starts at `at`.
+    fn hide(&mut self, text: &str, at: usize) {
+        if let Some((inside, _)) = &self.inside
+            && ends_then_fails(text, inside)
+        {
+            self.says.hides.get_or_insert(at);
+        }
+    }
+}
+
+/// How a report hides a failure, `text` being what stands from the comment or CDATA on.
+fn hidden(text: &str) -> String {
+    let start: String = text.chars().take(40).collect();
+    let start = start.escape_debug();
+    format!("hides a failure behind `{start}`, which a test printed unescaped")
+}
+
+/// Whether the tags in `text` end an element `name` that started before it, and a failure starts
+/// after that.
+fn ends_then_fails(text: &str, name: &str) -> bool {
+    let mut open = 0_usize;
+    let mut tags = text.split('<').skip(1).map(|tag| {
+        let (ends, tag) = tag
+            .strip_prefix('/')
+            .map_or((false, tag), |tag| (true, tag));
+        let empty = tag.split('>').next().is_some_and(|t| t.ends_with('/'));
+        let word = tag.split(|c: char| c.is_whitespace() || c == '/' || c == '>');
+        (ends, empty, word.take(1).collect::<String>())
+    });
+    let ended = tags.any(|(ends, empty, word)| {
+        if word != name || empty {
+            return false;
+        }
+        if ends && open == 0 {
+            return true;
+        }
+        open = if ends { open - 1 } else { open + 1 };
+        false
+    });
+    ended && tags.any(|(ends, _, word)| !ends && matches!(word.as_str(), "failure" | "error"))
 }
 
 /// Whether the tags of a report nest, as those of every whole one do. With what a test prints
@@ -613,7 +647,7 @@ impl Nesting {
 /// Playwright and nextest write too) passed only on a rerun. A `<rerunFailure>` comes after a
 /// `<failure>`, so a test that failed its reruns too is a failure. A report cut short (a runner that
 /// crashed) gives the cases up to the cut. Also whether it is a JUnit report at all, and how it
-/// breaks off.
+/// breaks off or hides a failure.
 ///
 /// A test case inside another is one the test printed without escaping it: it is no test, and a
 /// whole one does not end the test. A failure in it may be the test's own, so it fails the test. A
@@ -632,10 +666,12 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
         let from = xml.at();
         let event = xml.next();
         nesting.read(event.as_ref());
+        let read = text.get(from..xml.at()).unwrap_or_default();
         // Comments and CDATA may hold any text.
-        if !matches!(event, Some(Event::Comment(_) | Event::CData(_))) {
+        if matches!(event, Some(Event::Comment(_) | Event::CData(_))) {
+            open.hide(read, from);
+        } else {
             // Closing tags that what was read as something else took with it, all but the event's own.
-            let read = text.get(from..xml.at()).unwrap_or_default();
             let own = matches!(&event, Some(Event::End(tag)) if tag.name().as_ref() == "testcase");
             for _ in read.matches("</testcase").skip(usize::from(own)) {
                 nesting.broken = true;
@@ -673,14 +709,14 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
         match tag.local_name().as_ref() {
             "testcase" if open.prints() => open.printed += usize::from(!empty),
             "testcase" => {
-                let name = attr(&tag, "name").unwrap_or_default();
-                let name = match attr(&tag, "classname").filter(|c| !c.is_empty()) {
+                let name = Xml::attr(&tag, "name").unwrap_or_default();
+                let name = match Xml::attr(&tag, "classname").filter(|c| !c.is_empty()) {
                     Some(class) => format!("{class}::{name}"),
                     None => name,
                 };
                 let case = Case {
                     name,
-                    file: attr(&tag, "file"),
+                    file: Xml::attr(&tag, "file"),
                     failed: false,
                     flaky: false,
                     output: None,
@@ -719,6 +755,7 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             open.enter(tag.local_name().as_ref());
         }
     }
+    let hides = closed.iter().find_map(|(_, says)| says.hides);
     let mut cases = Vec::new();
     for (case, says) in closed {
         match says.judge(case, !nesting.broken) {
@@ -726,7 +763,8 @@ fn junit_cases(text: &str, skips: &mut Vec<String>) -> (Vec<Case>, bool, Option<
             Err(skipped) => skips.push(skipped.name),
         }
     }
-    (cases, ours, xml.breaks_off())
+    let hides = hides.and_then(|at| text.get(at..)).map(hidden);
+    (cases, ours, xml.breaks_off().or(hides))
 }
 
 #[cfg(test)]

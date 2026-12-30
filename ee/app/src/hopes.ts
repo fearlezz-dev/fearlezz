@@ -24,6 +24,18 @@ export function hoped(state: Snapshot, changes: readonly WorkChange[] = all().ma
   return changes.filter((c) => !arrived(c)).reduce((s, change) => ({ ...applyWork(s, s.seq + 1, change), seq: s.seq }), state);
 }
 
+/** The notes a person read and answered, resolving them or by a looks right, while the host has not
+ * said that it took it: the page no longer shows them, and the host may still hold them open. One that
+ * only let go of pictures is on those they said look right again. */
+export const answered = (): Note[] =>
+  all().flatMap(({ change, settled }) => {
+    if (settled) return [];
+    if (change.kind === "resolved") return change.notes;
+    if (change.kind !== "said") return [];
+    const said = (n: Note) => (change.verdicts ?? []).flatMap((v) => (v.check === n.check ? [v.picture] : []));
+    return [...(change.resolved ?? []), ...(change.narrowed ?? []).map((n) => ({ ...n, also: [...(n.also ?? []), ...said(n)] }))];
+  });
+
 /** Whether two notes say the same: on the same picture and side, the same region and moment,
  * the same words, by the same person. */
 const same = (a: Note, b: Note) =>
