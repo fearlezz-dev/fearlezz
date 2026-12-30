@@ -48,7 +48,7 @@ import { Loader } from "./parts/Loader";
 import { Mark } from "./parts/Mark";
 import { Measure } from "./parts/Measure";
 import { whileSeen } from "./reading";
-import { LOOK_MS, NO_ACCEPT, type Weakened, accept } from "./review";
+import { NO_ACCEPT, type Weakened, accept } from "./review";
 import { commands } from "./shell/commands";
 import { paletteOpen, typing } from "./shell/Palette";
 import "./admin.css";
@@ -68,6 +68,10 @@ async function adminOf(repository: string, limit?: AbortSignal): Promise<Read> {
 
 /** How long a shown page keeps what the host said of Admin, in milliseconds. */
 const EVERY = 60_000;
+
+/** How long the host has to say it again, in milliseconds. It gives each of its own calls to GitHub 10
+ * seconds and then still answers with what it knows, which a shorter time would cut off. */
+const READ_MS = 30_000;
 
 /** Keeps what was read as one store, so that reading it again changes only what differs: a row
  * stays, and so does the focus on it. */
@@ -147,7 +151,7 @@ export function AdminSection(props: {
     // The first read shows nothing meanwhile and may take its time. One that reads again may have a
     // question open, which must not wait on it for ever.
     async (repository: string, { refetching }: { refetching: unknown }): Promise<Read> => {
-      const said = await adminOf(repository, refetching ? AbortSignal.timeout(LOOK_MS) : undefined);
+      const said = await adminOf(repository, refetching ? AbortSignal.timeout(READ_MS) : undefined);
       setOld(false);
       return said;
     },
@@ -266,7 +270,7 @@ export function AdminSection(props: {
       const before = asked;
       const late = () => asked !== before;
       reading = true;
-      adminOf(props.repository, AbortSignal.timeout(LOOK_MS))
+      adminOf(props.repository, AbortSignal.timeout(READ_MS))
         .then(
           (said) => {
             if (late()) return;

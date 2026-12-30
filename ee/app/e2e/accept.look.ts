@@ -6,7 +6,7 @@ import { type Page, type Route, type WebSocketRoute, expect, test } from "@playw
 import type { Review, Snapshot, WorkChange } from "../src/proof";
 import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled } from "./host";
-import { limits } from "./limits";
+import { limits, noted } from "./limits";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { WORK, WORK_PATH } from "./states";
 
@@ -418,6 +418,20 @@ for (const [name, late] of [
     });
   }
 }
+
+// A slow host must not show a person who is signed in as signed out.
+test("the first look at who looks at a work has no time limit, and one for a question has", async ({ page }) => {
+  await serve(page, WORK["weaker-proof"]!.world);
+  const set = await noted(page);
+  await page.goto(WORK_PATH);
+  await settled(page, false);
+  const ask = page.locator("[data-accept]");
+  await expect(ask).toBeEnabled();
+  expect(await set()).toEqual([]);
+  await ask.click();
+  await expect(page.locator("[data-accept-confirm]")).toHaveCount(1);
+  expect(await set()).toEqual([LOOK_MS]);
+});
 
 for (const when of ["as the question opens", "while the question stays open"] as const) {
   test(`a host that never says who looks ${when} ends the work page's question`, async ({ page }) => {

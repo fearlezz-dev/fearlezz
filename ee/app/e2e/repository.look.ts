@@ -9,7 +9,7 @@ import type { Admin } from "../src/admin";
 import type { Listed, Listing, Snapshot } from "../src/proof";
 import { BESIDE_ENTER, enterDown, enterUp } from "./enter";
 import { serve, settled, show } from "./host";
-import { limits } from "./limits";
+import { limits, noted } from "./limits";
 import { SPACE_MOVES, holdSpace } from "./space";
 import { ADMIN, ADMIN_STATES, REPOSITORY, REPOSITORY_PATH, REPOSITORY_STATES, WORK } from "./states";
 
@@ -708,6 +708,21 @@ for (const [name, ends, back] of [
   }
 }
 
+/** How long a read of Admin that is not the first may take: longer than the 10 seconds the host gives
+ * each of its own calls to GitHub, after which it still answers. */
+const READ_MS = 30_000;
+
+test("the first read of Admin has no time limit, and a later one has", async ({ page }) => {
+  await serve(page, { ...REPOSITORY_STATES["no-open"]!, admin: ADMIN_STATES.full!.admin! });
+  const set = await noted(page);
+  await page.goto(REPOSITORY_PATH);
+  await settled(page, false);
+  await expect(page.locator("[data-admin-accept]")).toBeEnabled();
+  expect(await set()).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect(await set()).toEqual([READ_MS]);
+});
+
 // A read that hangs is let go of, whoever asked for it, so that the next one can say who may accept.
 for (const [name, by] of [
   ["by itself", "itself"],
@@ -715,7 +730,7 @@ for (const [name, by] of [
 ] as const) {
   test(`a read of Admin ${name} that never answers ends the question, and Admin is read again`, async ({ page }) => {
     const { full, accepted, end, told, back, confirm, admin } = await asking(page);
-    const pass = await limits(page, 10_000);
+    const pass = await limits(page, READ_MS);
     let reads = 0;
     await page.route("**/api/v2/admin/**", () => void reads++);
     if (by === "check") {
