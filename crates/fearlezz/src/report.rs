@@ -352,6 +352,7 @@ pub(crate) fn ci_stream(
                 planned: planned.legs,
                 workflow: workflow.file.clone(),
                 gate: planned.gate,
+                turn: None,
             },
             checks,
         }),

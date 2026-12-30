@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::early::Early;
-use crate::events::{Run, RunCheck, RunState, Source};
-use crate::floor::Weakening;
+use crate::events::{Run, RunCheck, RunState, Source, Turn};
+use crate::floor::{Part, Weakening};
 use crate::look::{Item, Look};
 use crate::media::Marks;
 use crate::notes::{Note, NoteState};
@@ -114,22 +114,22 @@ impl Accept {
     /// each part and the ways it weakened, in any order, never the part as it was and is now:
     /// that TOML is how a reader sees the change, and rendering it otherwise accepts nothing new.
     pub fn covers(&self, head: &str, weakened: &[Weakening]) -> bool {
-        let sorted = |w: &[Weakening]| {
-            let mut w: Vec<_> = w
-                .iter()
-                .map(|w| {
-                    let mut hows = w.hows.clone();
-                    hows.sort();
-                    hows.dedup();
-                    (w.part.clone(), hows)
-                })
-                .collect();
+        fn sorted(w: &[Weakening]) -> Vec<(&Part, Vec<&str>)> {
+            let mut w: Vec<_> = w.iter().map(accepted_as).collect();
             w.sort();
             w.dedup();
             w
-        };
+        }
         self.head == head && sorted(&self.weakened) == sorted(weakened)
     }
+}
+
+/// What an accept of `w` is of: its part, and the ways it weakened in one order.
+fn accepted_as(w: &Weakening) -> (&Part, Vec<&str>) {
+    let mut hows: Vec<&str> = w.hows.iter().map(String::as_str).collect();
+    hows.sort_unstable();
+    hows.dedup();
+    (&w.part, hows)
 }
 
 /// Where review of a head stands.
@@ -227,6 +227,10 @@ pub struct Review {
     /// What the head weakens, as its proofs show it: it fails the proof until an admin accepts
     /// it, and the accept runs the proof job again.
     pub weakened: Vec<Weakening>,
+    /// The id of the run an accept is of: the newest done one that weakens something and has the
+    /// word on the head ([`Word::Current`]). None when there is no such run: then nothing is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_accept: Option<String>,
     /// The accept of exactly those weakenings, once an admin gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<Accept>,
@@ -885,6 +889,27 @@ fn is_gate(run: &Run) -> bool {
     matches!(run.source, Source::Ci { gate: true, .. })
 }
 
+/// The job of a CI run.
+fn job_of(run: &Run) -> Option<&str> {
+    match &run.source {
+        Source::Ci { job, .. } => Some(job),
+        Source::Local { .. } => None,
+    }
+}
+
+/// The turn GitHub's token gave a CI run.
+fn turn_of(run: &Run) -> Option<&Turn> {
+    match &run.source {
+        Source::Ci { turn, .. } => turn.as_ref(),
+        Source::Local { .. } => None,
+    }
+}
+
+/// The workflow run of a CI run.
+fn workflow_run(run: &Run) -> Option<u64> {
+    attempt_of(run).map(|(id, _)| id)
+}
+
 /// The workflow run and attempt of a CI run.
 fn attempt_of(run: &Run) -> Option<(u64, u32)> {
     match &run.source {
@@ -1138,14 +1163,26 @@ pub fn review(
         .into_iter()
         .filter(|n| pictures.iter().any(|p| n.on(&p.check, &p.name)))
         .collect();
+    // What the live runs weaken, first as the run to accept reads it, which need not be live: a run
+    // of an older workflow run may have opened last. Two runs may read one weakening differently,
+    // when the base branch moved between them, and the host holds an accept to exactly what its
+    // run weakens.
+    let live_weaker = || {
+        live.iter()
+            .filter_map(|(_, proof)| proof.as_ref())
+            .flat_map(|proof| &proof.weakened)
+    };
+    let to_accept = live_weaker()
+        .next()
+        .and_then(|_| to_accept(head, runs, &actions.legs));
     let mut weakened: Vec<Weakening> = Vec::new();
-    for proof in live.iter().filter_map(|(_, proof)| proof.as_ref()) {
-        for w in &proof.weakened {
-            if !weakened.contains(w) {
-                weakened.push(w.clone());
-            }
+    let read_by_it = to_accept.iter().flat_map(|(_, weakened)| *weakened);
+    for w in read_by_it.chain(live_weaker()) {
+        if !weakened.iter().any(|k| accepted_as(k) == accepted_as(w)) {
+            weakened.push(w.clone());
         }
     }
+    let to_accept = to_accept.map(|(run, _)| run.id.clone());
     // A proof is a CI run's word, and the preview becomes a link on the page and in the
     // pull request's comment, so only a plain web address is taken.
     let preview = live
@@ -1190,6 +1227,7 @@ pub fn review(
         state,
         pictures,
         weakened,
+        to_accept,
         accept,
         broken,
         notes: open.into_iter().cloned().collect(),
@@ -1237,6 +1275,92 @@ fn web_address(url: &str) -> bool {
 
 /// A run with its proof once done.
 type ProvenRun = (Run, Option<Proof>);
+
+/// Whether a CI run has the word on its head, so what it weakens may be accepted: an accept is of
+/// the whole head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Word {
+    /// It has: no newer run took its place.
+    Current,
+    /// A newer run took its place, or it was cancelled.
+    Replaced,
+    /// Another workflow run proved the head too, and nothing says which of them is newer.
+    Unclear,
+}
+
+/// Whether CI run `id` has the word on `head`, from the same `runs` (newest first) and `legs`
+/// [`review`] reads: no newer run that was not cancelled speaks for the head in its place.
+///
+/// Within one workflow run the later run is the newer one, since GitHub runs an attempt only once
+/// the one before it ended, and the gate after its legs. Of two workflow runs only their signed
+/// [`Turn`]s say which is newer, never which opened first: a runner may come late, and running a
+/// workflow again proves the merge commit it began with. The newer one speaks for the head whatever
+/// its jobs are called, since the base branch may have renamed or split them, and an accept is of
+/// the whole head. For the same reason neither has the word when their turns do not say, as of two
+/// workflow files or of a run from before the host kept them. Review itself keeps the newest opened
+/// run of each job, so a live run may have no word.
+pub fn word_of(id: &str, head: &str, runs: &[ProvenRun], legs: &BTreeMap<String, String>) -> Word {
+    let mine = runs
+        .iter()
+        .enumerate()
+        .find(|(_, (run, _))| run.id == id && run.state != RunState::Cancelled);
+    let Some((at, (run, _))) = mine else {
+        return Word::Replaced;
+    };
+    let Some(leg) = Leg::of(run, head, legs) else {
+        return Word::Replaced;
+    };
+    let mut word = Word::Current;
+    for (place, (other, _)) in runs.iter().enumerate() {
+        if place == at || other.state == RunState::Cancelled {
+            continue;
+        }
+        let Some(other_leg) = Leg::of(other, head, legs) else {
+            continue;
+        };
+        let newer = if workflow_run(other) == workflow_run(run) {
+            Some(place < at && stands_in((&other_leg, other), (&leg, run)))
+        } else {
+            turn_of(other)
+                .zip(turn_of(run))
+                .and_then(|(other, mine)| other.after(mine))
+        };
+        match newer {
+            Some(true) => return Word::Replaced,
+            Some(false) => {}
+            None => word = Word::Unclear,
+        }
+    }
+    word
+}
+
+/// Whether the later of these two runs of one workflow run speaks in place of the other. They prove
+/// the same leg, or one is the gate of a split proof and the other a leg it is judged over. And
+/// while GitHub named the job of only one of two runs of a job, or of neither, two attempts may be
+/// the same leg, so they are taken as that.
+fn stands_in((leg, run): (&Leg<'_>, &Run), (other_leg, other): (&Leg<'_>, &Run)) -> bool {
+    let split = |leg: &Leg<'_>| matches!(leg, Leg::Planned(_) | Leg::Gate);
+    let unnamed = |leg: &Leg<'_>| matches!(leg, Leg::Unknown { .. });
+    leg == other_leg
+        || split(leg) && split(other_leg) && (*leg == Leg::Gate || *other_leg == Leg::Gate)
+        || (unnamed(leg) || unnamed(other_leg))
+            && job_of(run) == job_of(other)
+            && attempt_of(run) != attempt_of(other)
+}
+
+/// The run an accept of what `head` weakens is of, and what it weakens: the newest done one that
+/// weakens something and has the word.
+fn to_accept<'a>(
+    head: &str,
+    runs: &'a [ProvenRun],
+    legs: &BTreeMap<String, String>,
+) -> Option<(&'a Run, &'a [Weakening])> {
+    runs.iter()
+        .filter(|(run, _)| run.state == RunState::Done)
+        .filter_map(|(run, proof)| Some((run, proof.as_ref()?.weakened.as_slice())))
+        .filter(|(_, weakened)| !weakened.is_empty())
+        .find(|(run, _)| word_of(&run.id, head, runs, legs) == Word::Current)
+}
 
 /// The leg of a CI job a run proves: the job (`GITHUB_JOB`) with the display name GitHub gives
 /// it, which tells the legs of a matrix apart (`proof (macos-latest)`) and stays the same when

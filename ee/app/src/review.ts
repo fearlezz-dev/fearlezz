@@ -2,7 +2,7 @@
 // they can say (looks right, and an accept). Notes are in notes.ts.
 // The host derives where review stands and words it for each role; the page shows that.
 
-import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, WorkChange } from "./proof";
+import type { PictureVerdict, Role, Run, Saying, Snapshot, Viewer, Weakening, WorkChange } from "./proof";
 import { type Shown, isFilm, picturesOf } from "./pictures";
 import { post, refusal } from "./api";
 import { notesOn, notesSeen } from "./notes";
@@ -287,7 +287,15 @@ async function told(list: readonly Shown[], change: (ps: readonly Shown[]) => Wo
   return [...refusals].map(([k, error]) => ({ shown: list[k]!, error }));
 }
 
-export const accept = (run: string) => say(run, "accept", {});
+/** Why no accept is offered, when the review names no run for one. */
+export const NO_ACCEPT = "No CI run can be accepted now: the newest one is not done or weakens nothing, GitHub does not say which is newest, or this review is from an older Fearlezz. Let CI end, then run /check all again in Admin on the repository's page, which can take a minute to show. Push again only when this stays, and let only one workflow prove a commit.";
+
+/** What a page showed of a weaker proof: the commit and everything it weakens. */
+export type Weakened = { head: string; weakened: Weakening[] };
+
+/** Accepts what run `run` weakens, which is exactly what was `shown`: the host refuses when the
+ * run weakens anything else. */
+export const accept = (run: string, shown: Weakened) => say(run, "accept", shown);
 
 /** Asks GitHub, through the host, to merge the pull request at the head run `run` proved. */
 export const merge = (run: string) => say(run, "merge", {});
@@ -300,17 +308,23 @@ export function isViewer(value: unknown): value is Viewer {
   return typeof v.login === "string" && (v.role === "read" || v.role === "write" || v.role === "admin");
 }
 
-/** Who looks at the page of a work of `repository`, once the host says. */
-export async function viewerOf(repository: string): Promise<Viewer> {
+/** How long the host has to say again who looks at a work, in milliseconds, so that one that hangs
+ * keeps no question open. */
+export const LOOK_MS = 10_000;
+
+/** Who looks, as the host says now; undefined when it does not say, or not before `limit`. */
+export async function askViewer(repository: string, limit?: AbortSignal): Promise<Viewer | undefined> {
   try {
-    const answer = await fetch(`/api/v2/viewer/${repository}`, { credentials: "same-origin" });
+    const answer = await fetch(`/api/v2/viewer/${repository}`, { credentials: "same-origin", ...(limit ? { signal: limit } : {}) });
     const body: unknown = answer.ok ? await answer.json() : undefined;
-    if (isViewer(body)) return body;
+    return isViewer(body) ? body : undefined;
   } catch {
-    // Without an answer the page offers only signing in.
+    return undefined;
   }
-  return { login: null };
 }
+
+/** Who looks, for a page that opens: without an answer it offers only signing in. */
+export const viewerOf = async (repository: string): Promise<Viewer> => (await askViewer(repository)) ?? { login: null };
 
 /** Where signing in starts, coming back to this page. */
 export const signIn = () => `/login?next=${encodeURIComponent(location.pathname)}`;

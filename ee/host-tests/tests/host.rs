@@ -819,6 +819,10 @@ fn main() {
             local::many_local_runs_never_hide_the_ci_run_whose_pictures_wait,
         ),
         (
+            "a_local_run_before_the_push_never_keeps_the_work_at_an_older_commit",
+            local::a_local_run_before_the_push_never_keeps_the_work_at_an_older_commit,
+        ),
+        (
             "a_local_run_takes_notes_but_never_an_accept",
             local::a_local_run_takes_notes_but_never_an_accept,
         ),
@@ -1298,6 +1302,17 @@ fn main() {
         ("check_again_settles_a_review_stuck_on_ci_whose_job_ended", admin::check_again_settles_a_review_stuck_on_ci_whose_job_ended),
         ("check_again_needs_write_access", admin::check_again_needs_write_access),
         ("a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing", admin::a_stuck_review_shows_in_the_admin_section_and_checking_again_twice_changes_nothing),
+        ("a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run", admin::a_weaker_proof_is_listed_with_its_ci_run_also_after_a_local_run),
+        ("an_accept_of_anything_but_what_its_run_weakens_records_nothing", admin::an_accept_of_anything_but_what_its_run_weakens_records_nothing),
+        ("an_accept_of_a_commit_the_work_moved_on_from_records_nothing", admin::an_accept_of_a_commit_the_work_moved_on_from_records_nothing),
+        ("an_accept_of_a_newer_run_replaces_the_one_before", admin::an_accept_of_a_newer_run_replaces_the_one_before),
+        ("an_accept_holds_after_a_local_run_of_another_commit", admin::an_accept_holds_after_a_local_run_of_another_commit),
+        ("an_accept_of_a_run_a_newer_one_replaced_records_nothing", admin::an_accept_of_a_run_a_newer_one_replaced_records_nothing),
+        ("an_accept_of_an_older_split_proof_records_nothing", admin::an_accept_of_an_older_split_proof_records_nothing),
+        ("a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted", admin::a_late_gate_of_an_older_split_proof_is_neither_offered_nor_accepted),
+        ("an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted", admin::an_older_run_whose_first_runner_came_late_is_neither_offered_nor_accepted),
+        ("an_accept_of_a_job_renamed_or_split_since_records_nothing", admin::an_accept_of_a_job_renamed_or_split_since_records_nothing),
+        ("an_accept_records_nothing_while_github_does_not_order_two_ci_runs", admin::an_accept_records_nothing_while_github_does_not_order_two_ci_runs),
         ("send_now_needs_write_access", admin::send_now_needs_write_access),
         ("a_person_sees_and_ends_only_their_own_sign_ins", admin::a_person_sees_and_ends_only_their_own_sign_ins),
         ("settings_list_the_share_links_a_person_made", admin::settings_list_the_share_links_a_person_made),
@@ -3119,6 +3134,11 @@ fn weakenings() -> Value {
     }])
 }
 
+/// What a page sends to accept `weakenings()` of commit `head`: exactly what it showed.
+fn shown(head: &str) -> Value {
+    json!({ "head": head, "weakened": weakenings() })
+}
+
 /// A proof that weakens `weakenings()`, which fails it while no admin accepted it.
 fn weakened() -> Value {
     json!({ "weakened": weakenings() })
@@ -3698,7 +3718,7 @@ fn accept_needs_an_admin_and_runs_the_failed_proof_job_again() {
     assert!(answer.text().contains("admin"), "{}", answer.text());
     assert!(github.reruns("owner/review", 1106).is_empty());
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     let accept = answer.json()["accept"].clone();
     assert_eq!(accept["by"], "admin", "{accept:#}");
@@ -3776,7 +3796,7 @@ fn accepting_a_split_proof_runs_its_failed_jobs_again() {
     let review = review_of(147);
     assert_eq!(review["state"], "failed", "{review:#}");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
         github.reruns("owner/review", 1147),
@@ -3813,7 +3833,7 @@ fn a_run_asks_whether_exactly_its_weakenings_of_its_head_are_accepted() {
         .github
         .job_ended("owner/review", 1114, 11141, "proof", RUNNER, "failure");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&first.id, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&first.id, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
 
     let job = job.again();
@@ -3969,7 +3989,7 @@ fn the_check_run_follows_the_review_through_a_whole_flow() {
     published(107);
     assert_eq!(check_run(&first).state(), "failure");
     let admin = sign_in("admin-code", "/");
-    let answer = say(&run.id, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&run.id, "accept", Some(&admin), &[], &shown(&first));
     assert_eq!(answer.status, 201, "{}", answer.text());
     assert_eq!(
         world()
@@ -5011,7 +5031,7 @@ fn a_partial_rerun_replaces_only_the_legs_it_ran() {
 
     // The accept runs only the linux leg again, in a new attempt on another runner.
     let admin = sign_in("admin-code", "/");
-    let answer = say(&linux_run, "accept", Some(&admin), &[], &json!({}));
+    let answer = say(&linux_run, "accept", Some(&admin), &[], &shown(&head));
     assert_eq!(answer.status, 201, "{}", answer.text());
     let accept = answer.json()["accept"].clone();
     assert_eq!(github.reruns("owner/review", 1135).len(), 1);
@@ -5534,7 +5554,10 @@ fn the_page_says_what_each_person_can_do() {
         admin.eval("[...document.querySelectorAll('[data-diff] [data-line]')].map((l) => l.dataset.line).join(' ')"),
         json!("same was now")
     );
+    // The button only asks: nothing is accepted before Accept in the question.
     admin.eval("document.querySelector('button[data-accept]').click()");
+    admin.wait_for("!!document.querySelector('[data-accept-yes]')");
+    admin.eval("document.querySelector('[data-accept-yes]').click()");
     admin.wait_for(r#"document.querySelector('[data-weakenings]').dataset.accepted === "true""#);
     reader.wait_for(r#"document.querySelector('[data-weakenings]').dataset.accepted === "true""#);
 }
@@ -5787,6 +5810,10 @@ struct Job {
     sha: Option<String>,
     /// The workflow file its workflow run came from.
     workflow: &'static str,
+    /// Its workflow run's number, by default its id.
+    number: Option<u64>,
+    /// Its token names no run number, as of a run from before the host kept it.
+    unnumbered: bool,
     /// When it is the gate of a split proof, the plan of its attempt.
     gate: Option<Vec<String>>,
 }
@@ -5815,6 +5842,8 @@ impl Job {
             event: None,
             sha: None,
             workflow: PROOF_WORKFLOW,
+            number: None,
+            unnumbered: false,
             gate: None,
         }
     }
@@ -5833,6 +5862,8 @@ impl Job {
             event: None,
             sha: None,
             workflow: PROOF_WORKFLOW,
+            number: None,
+            unnumbered: false,
             gate: None,
         }
     }
@@ -5876,6 +5907,14 @@ impl Job {
     fn from(&self, path: &'static str) -> Job {
         Job {
             workflow: path,
+            ..self.clone()
+        }
+    }
+
+    /// The same job in the workflow's `number`th run.
+    fn numbered(&self, number: u64) -> Job {
+        Job {
+            number: Some(number),
             ..self.clone()
         }
     }
@@ -5971,7 +6010,7 @@ impl Job {
             None => (format!("refs/heads/{}", self.branch), String::new(), "push"),
         };
         let event = self.event.unwrap_or(event);
-        json!({
+        let mut claims = json!({
             "iss": ISSUER,
             "aud": AUDIENCE,
             "sub": format!("repo:{}:{event}", self.repository),
@@ -5983,10 +6022,16 @@ impl Job {
             "sha": self.sha.as_deref().unwrap_or(&self.head),
             "run_id": self.workflow_run.to_string(),
             "run_attempt": self.attempt.to_string(),
+            "run_number": self.number.unwrap_or(self.workflow_run).to_string(),
+            "workflow_ref": format!("{}/{}@{git_ref}", self.repository, self.workflow),
             "iat": now,
             "nbf": now,
             "exp": now + 300,
-        })
+        });
+        if let (true, Some(claims)) = (self.unnumbered, claims.as_object_mut()) {
+            claims.remove("run_number");
+        }
+        claims
     }
 
     fn token(&self) -> String {

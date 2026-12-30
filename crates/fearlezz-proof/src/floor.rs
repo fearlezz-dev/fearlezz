@@ -80,6 +80,18 @@ impl Weakening {
     }
 }
 
+/// Whether `a` and `b` are the same weakenings, in any order: each part with its ways and its
+/// config before and after, so one that reads differently is another.
+pub fn same(a: &[Weakening], b: &[Weakening]) -> bool {
+    let sorted = |list: &[Weakening]| {
+        let mut list = list.to_vec();
+        list.sort();
+        list.dedup();
+        list
+    };
+    sorted(a) == sorted(b)
+}
+
 /// ``check `tests` is weaker: it runs another command; it moves to a later stage than working``.
 impl fmt::Display for Weakening {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

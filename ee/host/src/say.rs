@@ -12,9 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fearlezz_proof::events::Source;
+use fearlezz_proof::floor::{self, Weakening};
 use fearlezz_proof::look::{Item, Look};
 use fearlezz_proof::notes::Note;
-use fearlezz_proof::review::{self, Verdict};
+use fearlezz_proof::review::{self, Verdict, Word};
 use fearlezz_proof::said::{self, Mine, Named, Refused, Said, Say, Saying, Taken, Undone};
 use fearlezz_proof::{Proof, events::RunState};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,14 @@ pub(crate) async fn run(
         .await
         .map_err(Refusal::hidden)?;
     Ok(row)
+}
+
+/// The commit work `work` is at, as far as the host knows: what CI's runs and GitHub said.
+async fn commit_of(db: &D1Database, work: &str) -> worker::Result<Option<String>> {
+    db.prepare("SELECT head FROM works WHERE id = ?1")
+        .bind(&[work.into()])?
+        .first(Some("head"))
+        .await
 }
 
 /// Refuses a local run, which is the agent's word and never reviewed: `what` is given on a CI
@@ -486,11 +495,7 @@ impl<'a> Left<'a> {
             key: String,
             login: String,
         }
-        let head: Option<String> = db
-            .prepare("SELECT head FROM works WHERE id = ?1")
-            .bind(&[run.work.as_str().into()])?
-            .first(Some("head"))
-            .await?;
+        let head = commit_of(db, &run.work).await?;
         if back.is_none() && head.is_some_and(|head| head != run.head) {
             return Err(Refusal::new(
                 409,
@@ -850,48 +855,116 @@ impl Pictures {
     }
 }
 
+/// What the page showed the admin who accepts: the commit and everything it weakens.
+#[derive(Deserialize)]
+struct Shown {
+    head: String,
+    weakened: Vec<Weakening>,
+}
+
 /// A person's own verdicts on each picture of which they take back only their own.
 type Yours = BTreeMap<Named, Vec<Undone>>;
 
 /// `POST /api/v2/runs/<run>/accept`: an admin accepts exactly what a finished CI run's change
-/// weakens at its head, which failed its proof job. The host keeps it and runs that failed job
+/// weakens at its head, which failed its proof job. The page says what it showed, and anything
+/// else is refused: a review is of every live run of the head and may be older than this run, so
+/// what was shown need not be what this run weakens. So is a run a newer CI run took the place of
+/// (`review::word_of`): a page may be behind, and the accept would stand in for the newer one's.
+/// And so is a run of a commit the work moved on from, whose job proves nothing now.
+/// The host keeps it and runs that failed job
 /// again as the app, so the job asks for the accept (`api::weakenings`) and passes with it: the
 /// job stays the one gate. When GitHub does not run it again, the accept is kept and the answer
 /// says to run the job again on GitHub.
-pub async fn accept(req: Request, env: &Env, config: &Config, id: &str) -> Answer {
+pub(crate) async fn accept(mut req: Request, env: &Env, config: &Config, id: &str) -> Answer {
     let person = access::speaker(&req, env, config, "accept a weakened proof").await?;
     let db = env.d1("DB")?;
     let viewer = Viewer::Person(&person);
     let run = run(env, config, &db, viewer, id).await?;
     reviewed(&run, "weakenings are accepted")?;
     access::can(env, config, viewer, Action::Accept, &run.repository).await?;
-    let accept = accept_as(env, config, &db, &run, &person.login).await?;
+    let weakened = weakened(&db, &run).await?;
+    let shown: Shown = req.json().await.map_err(|_not_shown| {
+        Refusal::new(
+            400,
+            "send {\"head\", \"weakened\"} as the page showed them; load the page again to accept",
+        )
+    })?;
+    if shown.head != run.head || !floor::same(&shown.weakened, &weakened) {
+        return Err(Refusal::new(
+            409,
+            "this run weakens something else than was shown, so nothing was accepted; read what it weakens again, and push again when the page still shows the same",
+        ));
+    }
+    let accept = accept_as(env, config, &run, weakened, &person.login).await?;
     Ok(Response::from_json(&json!({ "accept": accept }))?.with_status(201))
 }
 
-/// `login`, an admin, accepts what CI run `run` weakens at its head: kept in its work's room,
-/// then the failed proof job runs again. `409` unless the run is done with weakenings; `502`
-/// when the accept is kept but GitHub did not run the job again.
+/// `login`, an admin, accepts `weakened`, what CI run `run` weakens at its head: kept in its
+/// work's room, then the failed proof job runs again. `409`, nothing kept and nothing run, once the
+/// work is at another commit or a newer CI run took its place, both asked again by the statement that
+/// keeps it (`keep`). `502` when the accept is kept but GitHub did not run the job again.
 async fn accept_as(
     env: &Env,
     config: &Config,
-    db: &D1Database,
     run: &RunRow,
+    weakened: Vec<Weakening>,
     login: &str,
 ) -> Result<review::Accept, Refusal> {
-    let (accept, write) = accept_write(db, run, login).await?;
-    room::write(env, &run.work, &write).await?;
-    rerun_or_say(config, run).await?;
-    Ok(accept)
+    let db = env.d1("DB")?;
+    let accept = review::Accept {
+        head: run.head.clone(),
+        weakened,
+        by: login.to_owned(),
+        at: now() as f64,
+    };
+    // The accept is no event of its own: the review it moves is.
+    let derive = Write {
+        statements: Vec::new(),
+        event: None,
+        wake: None,
+        derive: Derive::Review,
+    };
+    for _ in 0..ACCEPT_TRIES {
+        // Read before the runs, so whatever changes after it keeps the write from holding.
+        let standing = jobs::Standing::read(&db, &run.work, &run.head).await?;
+        if commit_of(&db, &run.work).await?.as_ref() != Some(&run.head) {
+            return Err(Refusal::new(
+                409,
+                "the work is at another commit now, so nothing was accepted; load the page again to see what waits there",
+            ));
+        }
+        let of_head = work::of_head(&db, &run.work, &run.head).await?;
+        let word = review::word_of(&run.id, &run.head, &of_head.runs, &of_head.actions.legs);
+        let refused = match word {
+            Word::Current => None,
+            Word::Replaced => Some(
+                "a newer CI run of this commit took this one's place, so nothing was accepted; once it is done, load the page again to see what it weakens, and push again when the page still shows the same",
+            ),
+            Word::Unclear => Some(
+                "GitHub did not say which of two CI runs of this commit is newer, so nothing was accepted; push again for a new one, and let only one workflow prove a commit",
+            ),
+        };
+        if let Some(why) = refused {
+            return Err(Refusal::new(409, why));
+        }
+        let only = keep(&run.work, &accept, &standing)?;
+        if room::write_if(env, &run.work, only, &derive).await? {
+            rerun_or_say(config, run).await?;
+            return Ok(accept);
+        }
+    }
+    Err(Refusal::new(
+        409,
+        "the work or the CI runs of this commit kept changing, so nothing was accepted; try again",
+    ))
 }
 
-/// What accepting the weakenings of CI run `run` at its head as `login` writes: `409` unless
-/// the run is done with weakenings. The accept is no event of its own: the review it moves is.
-async fn accept_write(
-    db: &D1Database,
-    run: &RunRow,
-    login: &str,
-) -> Result<(review::Accept, Write), Refusal> {
+/// How often an accept is tried when a CI run of its head opens, ends or gets its job's name, or
+/// the work moves to another commit, while it is asked.
+const ACCEPT_TRIES: usize = 3;
+
+/// What CI run `run` weakens at its head: `409` unless it is done with weakenings.
+async fn weakened(db: &D1Database, run: &RunRow) -> Result<Vec<Weakening>, Refusal> {
     // Read with its state, as the done that wrote it left both.
     #[derive(Deserialize)]
     struct Closed {
@@ -905,33 +978,37 @@ async fn accept_write(
         .await?;
     let closed = closed.ok_or_else(not_found)?;
     let proof = closed.proof.as_deref().map(read::<Proof>).transpose()?;
-    let weakened = proof
+    proof
         .filter(|p| work::state(&closed.state) == RunState::Done && !p.weakened.is_empty())
         .map(|p| p.weakened)
-        .ok_or_else(|| Refusal::new(409, "this run weakens nothing to accept"))?;
-    let accept = review::Accept {
-        head: run.head.clone(),
-        weakened,
-        by: login.to_owned(),
-        at: now() as f64,
-    };
-    let write = Write {
-        statements: vec![Statement::new(
-            "INSERT INTO accepts (work, head, weakened, login, at) VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT (work, head) DO UPDATE SET weakened = excluded.weakened, login = excluded.login, at = excluded.at",
-            [
-                run.work.as_str().into(),
-                run.head.as_str().into(),
-                serde_json::to_string(&accept.weakened)?.into(),
-                accept.by.as_str().into(),
-                accept.at.into(),
-            ],
-        )],
-        event: None,
-        wake: None,
-        derive: Derive::Review,
-    };
-    Ok((accept, write))
+        .ok_or_else(|| Refusal::new(409, "this run weakens nothing to accept"))
+}
+
+/// The one statement that keeps `accept` of work `work`, over one kept before, and answers a row,
+/// only while what `standing` read is still so and the work is still at that commit. One statement,
+/// since a CI run that opens moves a work outside its room (`api::open`): between a check and a
+/// write of its own the work could move on.
+fn keep(
+    work: &str,
+    accept: &review::Accept,
+    standing: &jobs::Standing,
+) -> Result<Statement, Refusal> {
+    Ok(Statement::new(
+        format!(
+            "INSERT INTO accepts (work, head, weakened, login, at) SELECT ?1, ?2, ?4, ?5, ?6 WHERE {} \
+             ON CONFLICT (work, head) DO UPDATE SET weakened = excluded.weakened, login = excluded.login, at = excluded.at \
+             RETURNING 1",
+            jobs::Standing::still()
+        ),
+        [
+            work.into(),
+            accept.head.as_str().into(),
+            standing.text().into(),
+            serde_json::to_string(&accept.weakened)?.into(),
+            accept.by.as_str().into(),
+            accept.at.into(),
+        ],
+    ))
 }
 
 /// Runs the failed proof job of `run` again, or says to run it on GitHub: `502`, the accept

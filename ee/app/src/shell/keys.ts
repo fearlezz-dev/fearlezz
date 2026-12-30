@@ -4,7 +4,7 @@
 import type { Place } from "../place";
 
 /** What a key press says, as a KeyboardEvent has it. */
-export type Pressed = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "defaultPrevented">;
+export type Pressed = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "defaultPrevented" | "repeat">;
 
 /** What the page is in: a person `typing` in a field, or something `covered` over the page (the
  * palette or a dialog) that Esc closes first. */
@@ -18,11 +18,12 @@ export function opensPalette(e: Pressed, place: Place, around: Pick<Around, "typ
   return e.key === "/" && plain(e) && !around.typing && place.kind !== "share";
 }
 
-/** Whether `e` returns to the overview: a plain Esc that nothing on the page took, nothing covers
+/** Whether `e` returns to the overview: a plain Esc of its own press (a held one may just have
+ * closed something on the page) that nothing on the page took, nothing covers
  * the page and nobody types, on any page but the overview itself or a share link, which only lets
  * a person look and may be all they can see. */
 export function leadsHome(e: Pressed, place: Place, around: Around): boolean {
-  return e.key === "Escape" && plain(e) && !around.typing && !around.covered && place.kind !== "home" && place.kind !== "share";
+  return e.key === "Escape" && plain(e) && !e.repeat && !around.typing && !around.covered && place.kind !== "home" && place.kind !== "share";
 }
 
 type Span = { top: number; height: number };
