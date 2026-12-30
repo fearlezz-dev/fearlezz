@@ -3,11 +3,11 @@
 // picture they are on, numbered in the order they were made, the ones from an earlier run
 // marked as old, until a person resolves them.
 
-import type { Note, NoteSide, Region, Run, Snapshot } from "./proof";
+import type { Note, NoteSeen, NoteSide, Region, Run, Snapshot } from "./proof";
 import { type Shown as Picture, title } from "./pictures";
 import { post, send } from "./api";
 import { type Change, answeredBy } from "./changes";
-import { hoping, pendingId, resolvedBy } from "./hopes";
+import { answered, hoping, pendingId, resolvedBy } from "./hopes";
 import { inLine, pictureOf } from "./line";
 import { short } from "./short";
 
@@ -85,6 +85,31 @@ export function yesFor(state: Snapshot, run: Run, seen: Picture, change: Change)
   const notesOf = (p: Picture) => notesOn(state, p.check, p.picture.name, run).map((n) => n.note.id);
   const on = new Set(notesOf(seen));
   return answeredBy(seen, change).filter((p) => p.key === seen.key || notesOf(p).every((id) => on.has(id)));
+}
+
+/** What names the words of a note, so the page can say which it showed without sending them: 64 bit
+ * FNV-1a over their UTF-8, in hex, as the host works it out (`words_key` in the proof model). */
+export function wordsKey(words: string): string {
+  let key = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(words)) key = ((key ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return key.toString(16).padStart(16, "0");
+}
+
+/** Which open notes the page shows on a picture of `run` now, as a looks right says them, with those
+ * the person read and just answered (`answered`). One's own that the host has not named yet goes by
+ * its words alone. */
+export function notesSeen(state: Snapshot, run: Run): (p: Picture) => NoteSeen[] {
+  // A note on a change is on many of its pictures: its words are gone through once.
+  const known = new Map<Note, NoteSeen>();
+  const seen = (note: Note): NoteSeen => {
+    const was = known.get(note);
+    if (was) return was;
+    const now = { ...(pending(note) ? {} : { id: note.id }), words: wordsKey(note.words) };
+    known.set(note, now);
+    return now;
+  };
+  const gone = answered();
+  return (p) => [...notesOn(state, p.check, p.picture.name, run).map((n) => n.note), ...gone.filter((n) => isOn(n, p.check, p.picture.name))].map(seen);
 }
 
 /** Whether a note's region shows on `side`. */

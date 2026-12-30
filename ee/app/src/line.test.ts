@@ -65,6 +65,18 @@ describe("tell", () => {
     expect((await two).size).toBe(0);
   });
 
+  test("the notes its pictures showed count towards what one ask holds, and a picture is never split", async () => {
+    const noted = (picture: string, n: number): Saying => ({ ...yes(picture), notes: Array.from({ length: n }, (_, k) => ({ id: `n${k}`, words: "0123456789abcdef" })) });
+    const all = tell("r1", [noted("a", MOST - 2), yes("b"), noted("c", MOST + 5), noted("d", 1)]);
+    await settle();
+    for (let k = 0; k < 3; k++) {
+      sent[k]!.answer(k === 2 ? { refused: [{ at: 0, error: "gone" }] } : undefined);
+      await settle();
+    }
+    expect(sent.map(names)).toEqual([["a", "b"], ["c"], ["d"]]);
+    expect([...(await all)]).toEqual([[3, "gone"]]);
+  });
+
   test("a request the host refuses refuses all of it, and what was said after it still goes", async () => {
     const lost = tell("r1", [yes("a"), yes("b")]);
     await settle();

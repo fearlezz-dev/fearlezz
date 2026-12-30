@@ -182,8 +182,23 @@ impl Reader {
         if !text.trim_start().starts_with('{') && self.wrote_no_file(run, steps) {
             return (Vec::new(), Vec::new());
         }
-        let (found, errors) = (format.parse)(&text, format.levels, in_tests);
-        (place(found, run), errors)
+        let (mut found, errors) = if self == Reader::Sarif {
+            sarif_placed(&text, format.levels, &|file| run.place(file))
+        } else {
+            (format.parse)(&text, format.levels, in_tests)
+        };
+        // One that alone failed the build is told by the build that says nothing of why.
+        if self == Reader::Cargo && !found.iter().any(|f| f.message == UNSAID) {
+            let log = std::fs::read(run.out.join(crate::read::LOG)).unwrap_or_default();
+            found.extend(failed_scripts(&text, &String::from_utf8_lossy(&log)));
+        }
+        // The checkout's own folder is lost as the path "", which a SARIF result without a file has.
+        let (unlocated, named): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|f| self == Reader::Sarif && f.file.is_empty());
+        let mut found = place(named, run);
+        found.extend(unlocated);
+        (found, errors)
     }
 
     fn text(self, run: &Run<'_>) -> Result<String, String> {
@@ -491,6 +506,12 @@ pub(crate) fn judge(found: Vec<Finding>, scope: Scope, changed: &Changed) -> Ver
     }
 }
 
+/// Whether `f` is one of Fearlezz's own of what it could not place ([`unplaced`]), told by its shape
+/// at whatever level its check gives it. No result of SARIF had it before [`crate::read::SARIF_READER`].
+pub(crate) fn is_unplaced(f: &Finding) -> bool {
+    f.anywhere && f.file.is_empty() && f.rule.is_empty() && f.line == 0
+}
+
 /// A gate finding with no file, counted wherever the change is.
 fn unplaced(message: &str) -> Finding {
     Finding {
@@ -662,11 +683,102 @@ fn cargo(text: &str, levels: Levels, in_tests: &InTests) -> Read {
     // A failed build script or a crash leaves no compiler message; it must not pass because
     // some unrelated warning exists.
     if build_failed && !found.iter().any(|f| f.level == Level::Gate) {
-        found.push(unplaced(
-            "cargo reported a failed build without saying where; see the log",
-        ));
+        found.push(unplaced(UNSAID));
     }
     (found, errors)
+}
+
+/// What a failed build is told by when cargo left no error in its messages.
+const UNSAID: &str = "cargo reported a failed build without saying where; see the log";
+
+/// The build scripts that failed in the last build of `messages`, cargo's JSON, which says nothing
+/// of them: an old lint that fails the build too would hide them. Cargo says it in a line of its
+/// own in `log`, and what a script or a tool quotes is no such line or names another crate, so the
+/// messages have to bear it out: that build made the crate's script, and not each of them ran.
+fn failed_scripts(messages: &str, log: &str) -> Vec<Finding> {
+    let messages: Vec<Value> = messages
+        .lines()
+        .filter(|line| line.starts_with("{\"reason\":"))
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let reason = |v: &Value| v.get("reason").and_then(Value::as_str).map(String::from);
+    let mut builds = messages.split_inclusive(|v| reason(v).as_deref() == Some("build-finished"));
+    let failed = |build: &&[Value]| {
+        let last = build.last().and_then(|v| v.get("success"));
+        last == Some(&Value::Bool(false))
+    };
+    let Some(build) = builds.next_back().filter(failed) else {
+        return Vec::new();
+    };
+    // Scripts made and not run, by the id of their crate.
+    let mut left: BTreeMap<&str, i32> = BTreeMap::new();
+    for v in build {
+        let script = v
+            .pointer("/target/kind")
+            .and_then(Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|k| k == "custom-build"));
+        let one = match reason(v).as_deref() {
+            Some("compiler-artifact") if script => 1,
+            Some("build-script-executed") => -1,
+            _ => continue,
+        };
+        if let Some(id) = v.get("package_id").and_then(Value::as_str) {
+            *left.entry(id).or_default() += one;
+        }
+    }
+    log.lines()
+        .filter_map(|line| {
+            let line = said(line);
+            let (name, version) = failed_script(line.strip_prefix("error: ")?)?;
+            left.iter()
+                .any(|(id, &left)| left > 0 && is_crate(id, name, version))
+                .then(|| {
+                    unplaced(&format!(
+                        "the build script of {name} v{version} failed; see the log"
+                    ))
+                })
+        })
+        .collect()
+}
+
+/// Whether cargo's package id `id` is of the crate `name` at `version`: `<url>#<name>@<version>`,
+/// `<url>/<name>#<version>`, or before Cargo 1.77 `<name> <version> (<url>)`.
+fn is_crate(id: &str, name: &str, version: &str) -> bool {
+    if id.starts_with(&format!("{name} {version} (")) {
+        return true;
+    }
+    id.rsplit_once('#').is_some_and(|(url, of)| {
+        let path = url.split('?').next().unwrap_or(url);
+        of == format!("{name}@{version}") || of == version && path.rsplit('/').next() == Some(name)
+    })
+}
+
+/// The crate and version whose build script cargo's `error` is about: it exited badly, logged an
+/// error itself (`cargo::error`), or printed what cargo does not take, at all or for the oldest Rust
+/// the crate builds with.
+fn failed_script(error: &str) -> Option<(&str, &str)> {
+    let quoted = error
+        .strip_prefix("failed to run custom build command for `")
+        .or_else(|| Some(error.split_once(" build script of `")?.1))
+        .or_else(|| Some(error.split_once(" minimum supported Rust version of `")?.1));
+    let Some(named) = quoted else {
+        return error.split_once(": ")?.0.split_once('@');
+    };
+    let (name, rest) = named.split_once(" v")?;
+    Some((name, rest.split([' ', '`']).next()?))
+}
+
+/// What a terminal shows of `line` in the end: what came after its last progress bar, without
+/// colours and other escapes (`ESC [`, numbers, a letter).
+fn said(line: &str) -> String {
+    let last = line.trim_end().rsplit('\r').next().unwrap_or_default();
+    let mut parts = last.split("\u{1b}[");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c: char| c.is_ascii_alphabetic());
+        shown.push_str(end.and_then(|at| part.get(at + 1..)).unwrap_or_default());
+    }
+    shown
 }
 
 /// Whether cargo's target is a library. A library's own build never reports
@@ -840,14 +952,63 @@ fn sarif_file(run: &Value, location: &Value) -> String {
     format!("/{}", parts.join("/"))
 }
 
-/// SARIF 2.1: each run's results at their first location. A result without a level is a
-/// warning, as the standard says, and a run without results (or null, as Go writes an empty
-/// list) found none.
+/// The file a result of `run` is about, with the location that names it, or no file with its first
+/// location. A location names a file itself or by its index in the run's list of files, and many a
+/// result names only a function or module before a file. What the first location says itself always
+/// decides, there or not, and so does a base folder in the checkout it names alone, which blocks as
+/// any path that is no file; any other name counts only where `placed` finds a file.
 #[expect(
     clippy::indexing_slicing,
     reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
 )]
+fn sarif_place<'v>(
+    run: &'v Value,
+    result: &'v Value,
+    placed: &dyn Fn(&str) -> Place,
+) -> (String, &'v Value) {
+    let there = |file: &String| !matches!(placed(file), Place::Lost(_));
+    let own = |location: &Value| {
+        let named = location["uri"].as_str().is_some_and(|uri| !uri.is_empty());
+        named.then(|| sarif_file(run, location))
+    };
+    let listed = |location: &Value| {
+        let index = usize::try_from(location["index"].as_u64()?).ok()?;
+        own(&run["artifacts"][index]["location"]).filter(there)
+    };
+    let first = &result["locations"][0]["physicalLocation"];
+    let at = &first["artifactLocation"];
+    if let Some(file) = own(at) {
+        return (file, first);
+    }
+    let base = sarif_file(run, at);
+    if !base.is_empty() && !matches!(placed(&base), Place::Outside(_)) {
+        return (base, first);
+    }
+    let locations = result["locations"].as_array().into_iter().flatten();
+    locations
+        .map(|location| &location["physicalLocation"])
+        .find_map(|place| {
+            let at = &place["artifactLocation"];
+            let file = own(at).filter(there).or_else(|| listed(at))?;
+            Some((file, place))
+        })
+        .unwrap_or((String::new(), first))
+}
+
+/// SARIF 2.1, each result where [`sarif_place`] finds it, taking every file a report names for one
+/// of the repository.
 fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
+    sarif_placed(text, levels, &|file| Place::Repo(file.to_string()))
+}
+
+/// SARIF 2.1: each run's results at the first file they name, as `placed` finds it. A result
+/// without a level is a warning, as the standard says, and a run without results (or null, as Go
+/// writes an empty list) found none.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a serde_json Value indexed by a missing key or position is Null; it never panics"
+)]
+fn sarif_placed(text: &str, levels: Levels, placed: &dyn Fn(&str) -> Place) -> Read {
     let doc = match document("SARIF", text) {
         Ok(Some(json)) => json,
         Ok(None) => return (Vec::new(), Vec::new()),
@@ -866,14 +1027,14 @@ fn sarif(text: &str, levels: Levels, _: &InTests) -> Read {
             if !r["message"].is_object() {
                 errors.push("SARIF: a result has no message".into());
             }
-            let place = &r["locations"][0]["physicalLocation"];
+            let (file, place) = sarif_place(run, r, placed);
             found.push(Finding {
                 end_line: line_of(&place["region"]["endLine"]),
                 fix: r["fixes"][0]["description"]["text"]
                     .as_str()
                     .map(String::from),
                 ..Finding::new(
-                    sarif_file(run, &place["artifactLocation"]),
+                    file,
                     line_of(&place["region"]["startLine"]).unwrap_or(0),
                     level,
                     r["ruleId"].as_str().unwrap_or(""),

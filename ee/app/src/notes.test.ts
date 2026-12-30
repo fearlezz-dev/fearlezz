@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyWork } from "./live";
-import { type Draft, type Unsaid, WHOLE, copyAsk, elsewhere, fitted, fromWhere, keptRows, linkedWith, notesOn, onSide, regionBetween, sidesOf } from "./notes";
+import { type Draft, type Unsaid, WHOLE, copyAsk, elsewhere, fitted, fromWhere, keptRows, linkedWith, notesOn, notesSeen, onSide, regionBetween, sidesOf, wordsKey } from "./notes";
 import { parts } from "./pictures";
 import type { Shown as Picture } from "./pictures";
 import type { Note, Run, Snapshot } from "./proof";
@@ -221,5 +221,18 @@ describe("linkedWith", () => {
     expect(linkedWith(state, first).map((n) => n.id)).toEqual(["n2"]);
     expect(linkedWith(state, copy).map((n) => n.id)).toEqual(["n1"]);
     expect(linkedWith(state, alone)).toEqual([]);
+  });
+});
+
+describe("notesSeen", () => {
+  test("words are named as the proof model names them", () => {
+    // The same cases as in the model's tests/said.rs.
+    expect(["", "Too tight", "Much too tight", "Größer 🙂"].map(wordsKey)).toEqual(["cbf29ce484222325", "56552541b1b1eb65", "ecd53f2709502a7e", "f069769052d96452"]);
+  });
+
+  test("a note is named on each picture it is on, and never on another", () => {
+    const seen = notesSeen(state([note("n1", { also: ["menu.png"] })]), run("r1", "aaa1111bbb"));
+    const on = (name: string) => seen({ check: "screens", picture: { name } } as Picture).map((n) => n.id);
+    expect(["card.png", "menu.png", "other.png"].map(on)).toEqual([["n1"], ["n1"], []]);
   });
 });

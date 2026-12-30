@@ -165,6 +165,32 @@ impl Note {
     }
 }
 
+/// What a looks right on picture `picture` of check `check` leaves of the notes `open`: those made
+/// on it are settled, and the others on it let go of it ([`Note::looks_right_on`]).
+pub fn looked_right(open: &mut Vec<Note>, check: &str, picture: &str) {
+    open.retain_mut(|note| {
+        if !note.on(check, picture) {
+            return true;
+        }
+        let left = note.looks_right_on(picture);
+        let stays = left.is_some();
+        if let Some(left) = left {
+            *note = left;
+        }
+        stays
+    });
+}
+
+/// What a page names the words of a note by, so it can say which it showed without sending them:
+/// 64 bit FNV-1a over their UTF-8, in hex. It tells an edit apart and guards nothing. The page
+/// works it out too (`wordsKey` in `ee/app/src/notes.ts`).
+pub fn words_key(words: &str) -> String {
+    let key = words.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |key, byte| {
+        (key ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{key:016x}")
+}
+
 /// What a person sends to make a note on a picture of a run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ask {

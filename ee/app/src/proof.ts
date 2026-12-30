@@ -691,7 +691,26 @@ own?: boolean,
  * goes ([`Mine`]), and nothing of anyone else. Sent with `own`, so a host that does not know it
  * refuses it, or on a film that varies by itself takes back only their own too.
  */
-mine?: boolean, };
+mine?: boolean, 
+/**
+ * The open notes the page showed on the picture as a looks right was pressed, with those the
+ * person had just answered there; empty when there was none. The looks right is refused when
+ * another is open there, or one of these in other words, since it would settle what the person
+ * never read. A page from before it could say this leaves it out, and its looks right settles
+ * whatever is open. With `rest` it settles no note, so there is nothing to say.
+ */
+notes?: Array<NoteSeen>, };
+
+export type NoteSeen = { 
+/**
+ * Its id. None for the person's own that the host had not named yet: their note in these
+ * words.
+ */
+id?: string, 
+/**
+ * Its words, by their key (`notes::words_key`).
+ */
+words: string, };
 
 export type Say = "looks_right" | "take_back";
 
