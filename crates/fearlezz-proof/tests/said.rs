@@ -5,8 +5,9 @@
 #![cfg(test)]
 
 use fearlezz_proof::events::WorkChange;
+use fearlezz_proof::notes::{Note, NoteState, Region, Side, looked_right, words_key};
 use fearlezz_proof::review::Verdict;
-use fearlezz_proof::said::{Ask, Mine, Named, Said, Say, Taken};
+use fearlezz_proof::said::{Ask, Mine, Named, Said, Say, Saying, Taken};
 use serde_json::json;
 
 fn right(picture: &str, at: f64) -> Taken {
@@ -82,4 +83,105 @@ fn an_older_page_never_says_mine() {
     .unwrap();
     assert_eq!(ask.said[0].say, Say::TakeBack);
     assert!(ask.said[0].own && !ask.said[0].mine);
+}
+
+fn note(id: &str, picture: &str, also: &[&str], words: &str, by: &str) -> Note {
+    Note {
+        id: id.into(),
+        check: "screens".into(),
+        picture: picture.into(),
+        run: "r1".into(),
+        head: "aaa".into(),
+        side: Side::After,
+        region: Region {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        },
+        time: None,
+        words: words.into(),
+        by: by.into(),
+        at: 1.0,
+        state: NoteState::Open,
+        resolved_by: None,
+        link: None,
+        also: also.iter().map(|p| (*p).to_owned()).collect(),
+    }
+}
+
+/// A looks right on `picture` by a page that showed `notes` on it.
+fn showing(picture: &str, notes: &serde_json::Value) -> Saying {
+    serde_json::from_value(json!({
+        "check": "screens", "picture": picture, "say": "looks_right", "notes": notes,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn words_are_named_as_the_page_names_them() {
+    // The same cases as in the page's notes.test.ts.
+    let names = [
+        "",
+        "Too tight",
+        "Much too tight",
+        "Gr\u{f6}\u{df}er \u{1f642}",
+    ]
+    .map(words_key);
+    assert_eq!(
+        names,
+        [
+            "cbf29ce484222325",
+            "56552541b1b1eb65",
+            "ecd53f2709502a7e",
+            "f069769052d96452"
+        ]
+    );
+}
+
+#[test]
+fn a_note_is_unseen_unless_shown_in_the_words_it_has() {
+    let open = [note("n1", "a", &["b"], "Too tight", "admin")];
+    let unseen = |saying: &Saying| saying.unseen(&open, "writer").map(|n| n.id.clone());
+    let shown = json!([{ "id": "n1", "words": words_key("Too tight") }]);
+    let before = json!([{ "id": "n1", "words": words_key("Much too tight") }]);
+    let another = json!([{ "id": "n2", "words": words_key("Too tight") }]);
+    for picture in ["a", "b"] {
+        assert_eq!(unseen(&showing(picture, &shown)), None, "{picture}");
+        for not in [json!([]), before.clone(), another.clone()] {
+            let found = unseen(&showing(picture, &not));
+            assert_eq!(found.as_deref(), Some("n1"), "{picture} {not}");
+        }
+    }
+    assert_eq!(unseen(&showing("c", &json!([]))), None, "on neither");
+    // A page from before it could say what it showed.
+    let mut older = showing("a", &json!([]));
+    older.notes = None;
+    assert_eq!(unseen(&older), None);
+    assert_eq!(serde_json::to_value(&older).unwrap().get("notes"), None);
+}
+
+#[test]
+fn only_ones_own_note_goes_by_its_words_alone() {
+    let own = showing("a", &json!([{ "words": words_key("Too tight") }]));
+    let found = |by: &str, words: &str| {
+        let open = [note("n1", "a", &[], words, by)];
+        own.unseen(&open, "writer").is_some()
+    };
+    assert!(!found("writer", "Too tight"));
+    assert!(found("writer", "Much too tight"), "edited since");
+    assert!(found("admin", "Too tight"), "another person's");
+}
+
+#[test]
+fn what_a_looks_right_leaves_of_notes_is_what_the_next_finds() {
+    let mut open = vec![
+        note("n1", "a", &["b", "c"], "Too tight", "admin"),
+        note("n2", "z", &[], "Too tight", "admin"),
+    ];
+    looked_right(&mut open, "screens", "b");
+    assert_eq!(open[0].also, ["c"]);
+    looked_right(&mut open, "screens", "a");
+    let left: Vec<&str> = open.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(left, ["n2"]);
 }

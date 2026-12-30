@@ -6,9 +6,12 @@
 import { OUTLIVES, bytesOf, post, underWay } from "./api";
 import type { SaidAnswer, SaidAsk, Saying } from "./proof";
 
-/** The most sayings of one ask, well below what the host takes, so one still fits what a browser
- * sends for a page that is left. */
+/** The most sayings of one ask and notes they name, well below what the host takes, so one still
+ * fits what a browser sends for a page that is left. */
 export const MOST = 250;
+
+/** How much of an ask `s` takes, of `MOST`: itself, and each note it names. */
+const weight = (s: Saying) => 1 + (s.notes?.length ?? 0);
 
 /** Room, of what a browser sends for a page that is gone, for what each ask that waits says beside its
  * pictures or words: its own id and those it names. */
@@ -69,7 +72,7 @@ function join<T>(ask: (after: string[]) => Promise<T>, of: Omit<Waiting, "ask">)
 }
 
 /** An ask that has not left yet, which takes what else is said of its run. */
-type Filling = { run: string; said: Saying[]; answer: Promise<Refusals> };
+type Filling = { run: string; said: Saying[]; weight: number; answer: Promise<Refusals> };
 let filling: Filling | undefined;
 
 /** Why sayings were refused, by their place in the list. */
@@ -80,8 +83,13 @@ export type Refusals = Map<number, string>;
 export async function tell(run: string, said: Saying[], rest = false): Promise<Refusals> {
   const parts: { from: number; at: number; length: number; answer: Promise<Refusals> }[] = [];
   for (let from = 0; from < said.length; ) {
-    const ask = !rest && filling?.run === run && filling.said.length < MOST ? filling : begin(run, rest);
-    const part = said.slice(from, from + MOST - ask.said.length);
+    const fits = (ask: Filling) => !ask.said.length || ask.weight + weight(said[from]!) <= MOST;
+    const ask = !rest && filling?.run === run && fits(filling) ? filling : begin(run, rest);
+    // At least one, however many notes it names.
+    let to = from;
+    do ask.weight += weight(said[to++]!);
+    while (to < said.length && ask.weight + weight(said[to]!) <= MOST);
+    const part = said.slice(from, to);
     parts.push({ from, at: ask.said.length, length: part.length, answer: ask.answer });
     ask.said.push(...part);
     from += part.length;
@@ -114,7 +122,7 @@ function begin(run: string, rest: boolean): Filling {
     if (!answered.ok) return new Map(places.map((k) => [k, answered.error] as const));
     return new Map((answered.answer.refused ?? []).map((r) => [places[r.at]!, r.error] as const));
   };
-  const ask = { run, said, answer: join(send, { says: { id, run, said, rest, dropped } }) };
+  const ask: Filling = { run, said, weight: 0, answer: join(send, { says: { id, run, said, rest, dropped } }) };
   if (!rest) filling = ask;
   return ask;
 }
