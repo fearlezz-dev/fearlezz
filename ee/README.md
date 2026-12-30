@@ -695,7 +695,8 @@ not read GitHub does not count as one for Check again.
 - `delete` of a branch, `closed` of a pull request: each makes its work due now. A work with a
   pull request closes once GitHub says it is closed (GitHub closes one whose branch is
   deleted); a work without one (a spike) closes once GitHub (`git/matching-refs`, as the app)
-  says its branch is gone. A run of the branch opens it again. Without the Contents or Pull
+  says its branch is gone. A run of the branch opens it again, whatever GitHub
+  said of the branch before the run was in. Without the Contents or Pull
   requests permission GitHub says nothing and nothing closes.
 - `workflow_job`: a queued or waiting job whose name is the `GITHUB_JOB` of an earlier run of
   the repository, alone or with a matrix's values after it (`proof (macos-latest)`), shows on
